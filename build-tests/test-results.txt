@@ -1,0 +1,2 @@
+********* Start testing of EditorCoreTests *********
+Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)

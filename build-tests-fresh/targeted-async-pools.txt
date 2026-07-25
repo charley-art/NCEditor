@@ -1,0 +1,10 @@
+********* Start testing of EditorCoreTests *********
+Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)
+PASS   : EditorCoreTests::initTestCase()
+PASS   : EditorCoreTests::asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo()
+PASS   : EditorCoreTests::rapid100MiBSearchesCancelStaleWorkAndApplyLatestResult()
+PASS   : EditorCoreTests::fragmented100MiBDocumentCompactsInBackgroundWithoutBreakingUndo()
+PASS   : EditorCoreTests::workspaceLoadingTracks100MiBOpenAndSave()
+PASS   : EditorCoreTests::cleanupTestCase()
+Totals: 6 passed, 0 failed, 0 skipped, 0 blacklisted, 1025ms
+********* Finished testing of EditorCoreTests *********

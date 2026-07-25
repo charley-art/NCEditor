@@ -1,0 +1,684 @@
+/****************************************************************************
+** Meta object code from reading C++ file 'tst_editorcore.cpp'
+**
+** Created by: The Qt Meta Object Compiler version 67 (Qt 5.15.1)
+**
+** WARNING! All changes made in this file will be lost!
+*****************************************************************************/
+
+#include <memory>
+#include <QtCore/qbytearray.h>
+#include <QtCore/qmetatype.h>
+#if !defined(Q_MOC_OUTPUT_REVISION)
+#error "The header file 'tst_editorcore.cpp' doesn't include <QObject>."
+#elif Q_MOC_OUTPUT_REVISION != 67
+#error "This file was generated using the moc from 5.15.1. It"
+#error "cannot be used with the include files from this version of Qt."
+#error "(The moc has changed too much.)"
+#endif
+
+QT_BEGIN_MOC_NAMESPACE
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+struct qt_meta_stringdata_EditorCoreTests_t {
+    QByteArrayData data[116];
+    char stringdata0[5472];
+};
+#define QT_MOC_LITERAL(idx, ofs, len) \
+    Q_STATIC_BYTE_ARRAY_DATA_HEADER_INITIALIZER_WITH_OFFSET(len, \
+    qptrdiff(offsetof(qt_meta_stringdata_EditorCoreTests_t, stringdata0) + ofs \
+        - idx * sizeof(QByteArrayData)) \
+    )
+static const qt_meta_stringdata_EditorCoreTests_t qt_meta_stringdata_EditorCoreTests = {
+    {
+QT_MOC_LITERAL(0, 0, 15), // "EditorCoreTests"
+QT_MOC_LITERAL(1, 16, 51), // "editorCursorOwnsMovementSelec..."
+QT_MOC_LITERAL(2, 68, 0), // ""
+QT_MOC_LITERAL(3, 69, 45), // "editorCursorClampsExternalPos..."
+QT_MOC_LITERAL(4, 115, 42), // "floatingActionMenuStaysInside..."
+QT_MOC_LITERAL(5, 158, 40), // "normalizedScrollBarMapsBottom..."
+QT_MOC_LITERAL(6, 199, 52), // "scrollSummaryTracksCursorLine..."
+QT_MOC_LITERAL(7, 252, 46), // "lineIndexSingleLineEditUsesDe..."
+QT_MOC_LITERAL(8, 299, 41), // "lineIndexSustainedFrontTyping..."
+QT_MOC_LITERAL(9, 341, 42), // "lineIndexRandomCrossLineTypin..."
+QT_MOC_LITERAL(10, 384, 51), // "lineIndexMaterializesDeferred..."
+QT_MOC_LITERAL(11, 436, 47), // "lineIndexLargeStructuralEditN..."
+QT_MOC_LITERAL(12, 484, 48), // "lineIndexLargeDeferredOffsets..."
+QT_MOC_LITERAL(13, 533, 48), // "lineIndexAdoptsLoadedStartsWi..."
+QT_MOC_LITERAL(14, 582, 49), // "lineIndexRandomStructuralEdit..."
+QT_MOC_LITERAL(15, 632, 43), // "documentModelRandomEditsMatch..."
+QT_MOC_LITERAL(16, 676, 53), // "asyncTaskServiceBoundsBackgro..."
+QT_MOC_LITERAL(17, 730, 43), // "consecutiveTypingCoalescesInt..."
+QT_MOC_LITERAL(18, 774, 45), // "sessionUndoRedoPropertiesTrac..."
+QT_MOC_LITERAL(19, 820, 40), // "documentGrowthLimitRejectsAll..."
+QT_MOC_LITERAL(20, 861, 50), // "documentGrowthLimitAllowsNonG..."
+QT_MOC_LITERAL(21, 912, 41), // "workspaceForwardsDocumentGrow..."
+QT_MOC_LITERAL(22, 954, 43), // "dirtyStateTracksUndoRedoAndSa..."
+QT_MOC_LITERAL(23, 998, 47), // "standardClipboardShortcutsEdi..."
+QT_MOC_LITERAL(24, 1046, 43), // "largeSelectionCopyDefersTextM..."
+QT_MOC_LITERAL(25, 1090, 43), // "cutClipboardSliceSurvivesSess..."
+QT_MOC_LITERAL(26, 1134, 61), // "largeInternalClipboardPasteUs..."
+QT_MOC_LITERAL(27, 1196, 54), // "internalSlicePasteReplacesSel..."
+QT_MOC_LITERAL(28, 1251, 43), // "externalClipboardTextPasteRem..."
+QT_MOC_LITERAL(29, 1295, 48), // "inputMethodPreeditCommitsAsSi..."
+QT_MOC_LITERAL(30, 1344, 36), // "inputMethodReplacementRangeIs..."
+QT_MOC_LITERAL(31, 1381, 44), // "inputMethodQueryStaysBoundedO..."
+QT_MOC_LITERAL(32, 1426, 39), // "snapshotStaysStableAfterCoale..."
+QT_MOC_LITERAL(33, 1466, 29), // "growingAddBufferStopsAtOneMiB"
+QT_MOC_LITERAL(34, 1496, 40), // "textSliceStaysStableAfterCoal..."
+QT_MOC_LITERAL(35, 1537, 40), // "textSliceCachesRelativeLineSt..."
+QT_MOC_LITERAL(36, 1578, 43), // "textSliceEstimateIncludesLogi..."
+QT_MOC_LITERAL(37, 1622, 38), // "undoBudgetTrimsLargeDeletedTe..."
+QT_MOC_LITERAL(38, 1661, 45), // "defaultUndoBudgetKeepsLargeDe..."
+QT_MOC_LITERAL(39, 1707, 48), // "defaultUndoBudgetKeeps100MiBO..."
+QT_MOC_LITERAL(40, 1756, 49), // "latestOversizedUndoCommandIsR..."
+QT_MOC_LITERAL(41, 1806, 48), // "undoCommandBeyondOversizedSaf..."
+QT_MOC_LITERAL(42, 1855, 54), // "undoBudgetTrimsLongSessionsWi..."
+QT_MOC_LITERAL(43, 1910, 36), // "storageCompactionPreservesUnd..."
+QT_MOC_LITERAL(44, 1947, 39), // "storageCompactionRejectsStale..."
+QT_MOC_LITERAL(45, 1987, 57), // "editingCancelsRunningStorageC..."
+QT_MOC_LITERAL(46, 2045, 44), // "controllerCompactsStorageAfte..."
+QT_MOC_LITERAL(47, 2090, 51), // "largeDocumentUndoCompactionMo..."
+QT_MOC_LITERAL(48, 2142, 58), // "lowPieceCountLargeDocumentHon..."
+QT_MOC_LITERAL(49, 2201, 57), // "storageCompactionRepackagesPa..."
+QT_MOC_LITERAL(50, 2259, 59), // "storageCompactionCoalescesRep..."
+QT_MOC_LITERAL(51, 2319, 49), // "fragmentedSmallDocumentAutoCo..."
+QT_MOC_LITERAL(52, 2369, 59), // "fragmented100MiBDocumentConse..."
+QT_MOC_LITERAL(53, 2429, 57), // "fragmented100MiBDocumentConse..."
+QT_MOC_LITERAL(54, 2487, 63), // "fragmented100MiBDocumentCompa..."
+QT_MOC_LITERAL(55, 2551, 45), // "fragmented100MiBCompactionWai..."
+QT_MOC_LITERAL(56, 2597, 50), // "fragmented100MiBDocumentRando..."
+QT_MOC_LITERAL(57, 2648, 63), // "sustainedRandomEditsInHighlyF..."
+QT_MOC_LITERAL(58, 2712, 45), // "largeChunkedDocumentCoreOpera..."
+QT_MOC_LITERAL(59, 2758, 52), // "largeChunkedDocumentFrontNewl..."
+QT_MOC_LITERAL(60, 2811, 48), // "largeChunkedDocumentDeleteAll..."
+QT_MOC_LITERAL(61, 2860, 49), // "singleLine100MiBDeleteAllUndo..."
+QT_MOC_LITERAL(62, 2910, 51), // "largeChunkedDocumentSelection..."
+QT_MOC_LITERAL(63, 2962, 43), // "largeDocumentRendererPaintsVi..."
+QT_MOC_LITERAL(64, 3006, 41), // "largeDocumentLayoutNavigation..."
+QT_MOC_LITERAL(65, 3048, 43), // "largeDocumentKeyboardNavigati..."
+QT_MOC_LITERAL(66, 3092, 60), // "repeatedEdgeSelectionContinue..."
+QT_MOC_LITERAL(67, 3153, 46), // "largeDocumentVirtualScrollPos..."
+QT_MOC_LITERAL(68, 3200, 45), // "longLineSelectionAndPaintClip..."
+QT_MOC_LITERAL(69, 3246, 46), // "layoutUsesRenderedFontAdvance..."
+QT_MOC_LITERAL(70, 3293, 46), // "singleLine100MiBVisibleIntera..."
+QT_MOC_LITERAL(71, 3340, 44), // "singleLine100MiBHorizontalScr..."
+QT_MOC_LITERAL(72, 3385, 48), // "horizontalScrollClampsWhenLon..."
+QT_MOC_LITERAL(73, 3434, 45), // "visibleHighlighterTokenizesNc..."
+QT_MOC_LITERAL(74, 3480, 46), // "rendererReadsHighlightStoreWi..."
+QT_MOC_LITERAL(75, 3527, 43), // "rendererCachesHighlightsForVi..."
+QT_MOC_LITERAL(76, 3571, 39), // "editingInvalidatesVisibleHigh..."
+QT_MOC_LITERAL(77, 3611, 55), // "structuralChangesRemapUnaffec..."
+QT_MOC_LITERAL(78, 3667, 51), // "sustainedVisibleHighlightCach..."
+QT_MOC_LITERAL(79, 3719, 39), // "documentIONormalizesAndRestor..."
+QT_MOC_LITERAL(80, 3759, 34), // "documentIORejectsRawFileAbove..."
+QT_MOC_LITERAL(81, 3794, 39), // "sessionRejectsEditAboveMaximu..."
+QT_MOC_LITERAL(82, 3834, 57), // "documentIOSavesUtf8SurrogateP..."
+QT_MOC_LITERAL(83, 3892, 44), // "documentIODetectsAndPreserves..."
+QT_MOC_LITERAL(84, 3937, 48), // "documentIOLoadsEditsAndSaves1..."
+QT_MOC_LITERAL(85, 3986, 50), // "documentIOLoadChunksRemainBou..."
+QT_MOC_LITERAL(86, 4037, 44), // "documentIOCancels100MiBAsyncL..."
+QT_MOC_LITERAL(87, 4082, 54), // "documentIOCancels100MiBAsyncS..."
+QT_MOC_LITERAL(88, 4137, 39), // "markSavedIgnoresStaleAndFutur..."
+QT_MOC_LITERAL(89, 4177, 43), // "multiReplaceUndoRestoresDiffe..."
+QT_MOC_LITERAL(90, 4221, 35), // "multiReplaceUndoRestoresDelet..."
+QT_MOC_LITERAL(91, 4257, 48), // "batchReplaceRebuildsLineIndex..."
+QT_MOC_LITERAL(92, 4306, 54), // "batchReplace1000MatchesIn100M..."
+QT_MOC_LITERAL(93, 4361, 63), // "batchReplace1000MultilineMatc..."
+QT_MOC_LITERAL(94, 4425, 48), // "searchFindsMatchAcrossInterna..."
+QT_MOC_LITERAL(95, 4474, 39), // "asyncSearchAppliesOnlyLatestQ..."
+QT_MOC_LITERAL(96, 4514, 54), // "rapid100MiBSearchesCancelStal..."
+QT_MOC_LITERAL(97, 4569, 54), // "oversizedSearchQueryIsRejecte..."
+QT_MOC_LITERAL(98, 4624, 52), // "maximumLengthSearchQueryMatch..."
+QT_MOC_LITERAL(99, 4677, 59), // "longSearchQueryAcrossThousand..."
+QT_MOC_LITERAL(100, 4737, 48), // "repeatedSearchesReuseSnapshot..."
+QT_MOC_LITERAL(101, 4786, 50), // "searchResultsInvalidateAndRef..."
+QT_MOC_LITERAL(102, 4837, 48), // "rapid100MiBEditsDebounceSearc..."
+QT_MOC_LITERAL(103, 4886, 46), // "closingSearchStops100MiBRefre..."
+QT_MOC_LITERAL(104, 4933, 37), // "closingSearchCancelsRunning10..."
+QT_MOC_LITERAL(105, 4971, 50), // "searchStopsAtStoredMatchLimit..."
+QT_MOC_LITERAL(106, 5022, 56), // "limitedSearchFindNextAndRepla..."
+QT_MOC_LITERAL(107, 5079, 49), // "limitedSearchCanPageBackwardA..."
+QT_MOC_LITERAL(108, 5129, 54), // "singleReplaceUpdatesComplete1..."
+QT_MOC_LITERAL(109, 5184, 46), // "singleReplaceFallsBackWhenBou..."
+QT_MOC_LITERAL(110, 5231, 27), // "replaceAllStillWorksAtLimit"
+QT_MOC_LITERAL(111, 5259, 33), // "workspaceLoadingTracksOpenAnd..."
+QT_MOC_LITERAL(112, 5293, 39), // "workspaceLoadingTracks100MiBO..."
+QT_MOC_LITERAL(113, 5333, 53), // "workspaceCreatesUntitledDocum..."
+QT_MOC_LITERAL(114, 5387, 43), // "workspaceDirtyCloseRequiresEx..."
+QT_MOC_LITERAL(115, 5431, 40) // "workspaceSaveAndCloseHonorsSa..."
+
+    },
+    "EditorCoreTests\0"
+    "editorCursorOwnsMovementSelectionAndPreferredColumn\0"
+    "\0editorCursorClampsExternalPositionsToDocument\0"
+    "floatingActionMenuStaysInsideShrinkingPane\0"
+    "normalizedScrollBarMapsBottomToFullRange\0"
+    "scrollSummaryTracksCursorLineIndependentlyOfViewport\0"
+    "lineIndexSingleLineEditUsesDeferredSuffixDelta\0"
+    "lineIndexSustainedFrontTypingStaysBounded\0"
+    "lineIndexRandomCrossLineTypingStaysBounded\0"
+    "lineIndexMaterializesDeferredDeltasForMultilineEdit\0"
+    "lineIndexLargeStructuralEditNearTopStaysBounded\0"
+    "lineIndexLargeDeferredOffsetsMaterializeLinearly\0"
+    "lineIndexAdoptsLoadedStartsWithoutForegroundScan\0"
+    "lineIndexRandomStructuralEditsMatchPlainTextModel\0"
+    "documentModelRandomEditsMatchPlainTextModel\0"
+    "asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo\0"
+    "consecutiveTypingCoalescesIntoSingleAddSpan\0"
+    "sessionUndoRedoPropertiesTrackHistoryBranches\0"
+    "documentGrowthLimitRejectsAllGrowthPaths\0"
+    "documentGrowthLimitAllowsNonGrowingEditsAndHistory\0"
+    "workspaceForwardsDocumentGrowthLimitError\0"
+    "dirtyStateTracksUndoRedoAndSavedHistoryNode\0"
+    "standardClipboardShortcutsEditThroughController\0"
+    "largeSelectionCopyDefersTextMaterialization\0"
+    "cutClipboardSliceSurvivesSessionDestruction\0"
+    "largeInternalClipboardPasteUsesSharedSliceAndSupportsUndoRedo\0"
+    "internalSlicePasteReplacesSelectionAndRestoresItOnUndo\0"
+    "externalClipboardTextPasteRemainsCompatible\0"
+    "inputMethodPreeditCommitsAsSingleUndoableCommand\0"
+    "inputMethodReplacementRangeIsHonored\0"
+    "inputMethodQueryStaysBoundedOn100MiBDocument\0"
+    "snapshotStaysStableAfterCoalescedAppend\0"
+    "growingAddBufferStopsAtOneMiB\0"
+    "textSliceStaysStableAfterCoalescedAppend\0"
+    "textSliceCachesRelativeLineStartsForUndo\0"
+    "textSliceEstimateIncludesLogicalTextPayload\0"
+    "undoBudgetTrimsLargeDeletedTextPayload\0"
+    "defaultUndoBudgetKeepsLargeDeletedTextPayload\0"
+    "defaultUndoBudgetKeeps100MiBOversizedReplacement\0"
+    "latestOversizedUndoCommandIsReleasedByNextCommand\0"
+    "undoCommandBeyondOversizedSafetyLimitIsDiscarded\0"
+    "undoBudgetTrimsLongSessionsWithoutPerCommandCompaction\0"
+    "storageCompactionPreservesUndoSlices\0"
+    "storageCompactionRejectsStaleGeneration\0"
+    "editingCancelsRunningStorageCompactionAndPreservesContent\0"
+    "controllerCompactsStorageAfterUndoBudgetTrim\0"
+    "largeDocumentUndoCompactionMovesOffForegroundThread\0"
+    "lowPieceCountLargeDocumentHonorsForcedBackgroundCompaction\0"
+    "storageCompactionRepackagesPartiallyReferencedLargeBuffer\0"
+    "storageCompactionCoalescesRepackedPiecesWithoutBreakingUndo\0"
+    "fragmentedSmallDocumentAutoCompactsAfterManyEdits\0"
+    "fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounded\0"
+    "fragmented100MiBDocumentConsecutiveDeletesCoalesceAndUndo\0"
+    "fragmented100MiBDocumentCompactsInBackgroundWithoutBreakingUndo\0"
+    "fragmented100MiBCompactionWaitsForEditingIdle\0"
+    "fragmented100MiBDocumentRandomEditsStayInteractive\0"
+    "sustainedRandomEditsInHighlyFragmented100MiBDocumentStayBounded\0"
+    "largeChunkedDocumentCoreOperationsStayBounded\0"
+    "largeChunkedDocumentFrontNewlinesUndoRedoStayBounded\0"
+    "largeChunkedDocumentDeleteAllUndoRedoStayBounded\0"
+    "singleLine100MiBDeleteAllUndoUsesCachedLineStarts\0"
+    "largeChunkedDocumentSelectionExtractionStaysBounded\0"
+    "largeDocumentRendererPaintsVisibleRangeOnly\0"
+    "largeDocumentLayoutNavigationStaysBounded\0"
+    "largeDocumentKeyboardNavigationStaysBounded\0"
+    "repeatedEdgeSelectionContinuesScrollingAndExtendingSelection\0"
+    "largeDocumentVirtualScrollPositionStaysBounded\0"
+    "longLineSelectionAndPaintClipToVisibleColumns\0"
+    "layoutUsesRenderedFontAdvanceForSearchGeometry\0"
+    "singleLine100MiBVisibleInteractionStaysBounded\0"
+    "singleLine100MiBHorizontalScrollStaysBounded\0"
+    "horizontalScrollClampsWhenLongLineLeavesViewport\0"
+    "visibleHighlighterTokenizesNcWordsAndComments\0"
+    "rendererReadsHighlightStoreWithoutPopulatingIt\0"
+    "rendererCachesHighlightsForVisibleLinesOnly\0"
+    "editingInvalidatesVisibleHighlightCache\0"
+    "structuralChangesRemapUnaffectedHighlightLinesAndTokens\0"
+    "sustainedVisibleHighlightCacheRemappingStaysBounded\0"
+    "documentIONormalizesAndRestoresCrLfFile\0"
+    "documentIORejectsRawFileAboveLimit\0"
+    "sessionRejectsEditAboveMaximumLineCount\0"
+    "documentIOSavesUtf8SurrogatePairsAcrossEncodingBoundaries\0"
+    "documentIODetectsAndPreservesCommonEncodings\0"
+    "documentIOLoadsEditsAndSaves100MiBLfFileInChunks\0"
+    "documentIOLoadChunksRemainBoundedAcrossUtf8AndCrlf\0"
+    "documentIOCancels100MiBAsyncLoadWithProgress\0"
+    "documentIOCancels100MiBAsyncSaveWithoutReplacingTarget\0"
+    "markSavedIgnoresStaleAndFutureRevisions\0"
+    "multiReplaceUndoRestoresDifferentLengthText\0"
+    "multiReplaceUndoRestoresDeletedText\0"
+    "batchReplaceRebuildsLineIndexOnceAndStaysCorrect\0"
+    "batchReplace1000MatchesIn100MiBStaysBoundedAndUndoable\0"
+    "batchReplace1000MultilineMatchesIn100MiBStaysBoundedAndUndoable\0"
+    "searchFindsMatchAcrossInternalScanWindowBoundary\0"
+    "asyncSearchAppliesOnlyLatestQueryResult\0"
+    "rapid100MiBSearchesCancelStaleWorkAndApplyLatestResult\0"
+    "oversizedSearchQueryIsRejectedBeforeStarting100MiBTask\0"
+    "maximumLengthSearchQueryMatchesAcrossStorageBoundary\0"
+    "longSearchQueryAcrossThousandsOf100MiBFragmentsStaysBounded\0"
+    "repeatedSearchesReuseSnapshotWithoutStaleResults\0"
+    "searchResultsInvalidateAndRefreshAfterDocumentEdit\0"
+    "rapid100MiBEditsDebounceSearchRefreshIntoOneTask\0"
+    "closingSearchStops100MiBRefreshAfterLaterEdits\0"
+    "closingSearchCancelsRunning100MiBTask\0"
+    "searchStopsAtStoredMatchLimitAndDisablesReplaceAll\0"
+    "limitedSearchFindNextAndReplaceContinuePastStoredMatches\0"
+    "limitedSearchCanPageBackwardAcrossMultipleBatches\0"
+    "singleReplaceUpdatesComplete100MiBResultsWithoutRescan\0"
+    "singleReplaceFallsBackWhenBoundaryCreatesMatch\0"
+    "replaceAllStillWorksAtLimit\0"
+    "workspaceLoadingTracksOpenAndSave\0"
+    "workspaceLoadingTracks100MiBOpenAndSave\0"
+    "workspaceCreatesUntitledDocumentAndSavesAsQStringPath\0"
+    "workspaceDirtyCloseRequiresExplicitDecision\0"
+    "workspaceSaveAndCloseHonorsSavedRevision"
+};
+#undef QT_MOC_LITERAL
+
+static const uint qt_meta_data_EditorCoreTests[] = {
+
+ // content:
+       8,       // revision
+       0,       // classname
+       0,    0, // classinfo
+     114,   14, // methods
+       0,    0, // properties
+       0,    0, // enums/sets
+       0,    0, // constructors
+       0,       // flags
+       0,       // signalCount
+
+ // slots: name, argc, parameters, tag, flags
+       1,    0,  584,    2, 0x08 /* Private */,
+       3,    0,  585,    2, 0x08 /* Private */,
+       4,    0,  586,    2, 0x08 /* Private */,
+       5,    0,  587,    2, 0x08 /* Private */,
+       6,    0,  588,    2, 0x08 /* Private */,
+       7,    0,  589,    2, 0x08 /* Private */,
+       8,    0,  590,    2, 0x08 /* Private */,
+       9,    0,  591,    2, 0x08 /* Private */,
+      10,    0,  592,    2, 0x08 /* Private */,
+      11,    0,  593,    2, 0x08 /* Private */,
+      12,    0,  594,    2, 0x08 /* Private */,
+      13,    0,  595,    2, 0x08 /* Private */,
+      14,    0,  596,    2, 0x08 /* Private */,
+      15,    0,  597,    2, 0x08 /* Private */,
+      16,    0,  598,    2, 0x08 /* Private */,
+      17,    0,  599,    2, 0x08 /* Private */,
+      18,    0,  600,    2, 0x08 /* Private */,
+      19,    0,  601,    2, 0x08 /* Private */,
+      20,    0,  602,    2, 0x08 /* Private */,
+      21,    0,  603,    2, 0x08 /* Private */,
+      22,    0,  604,    2, 0x08 /* Private */,
+      23,    0,  605,    2, 0x08 /* Private */,
+      24,    0,  606,    2, 0x08 /* Private */,
+      25,    0,  607,    2, 0x08 /* Private */,
+      26,    0,  608,    2, 0x08 /* Private */,
+      27,    0,  609,    2, 0x08 /* Private */,
+      28,    0,  610,    2, 0x08 /* Private */,
+      29,    0,  611,    2, 0x08 /* Private */,
+      30,    0,  612,    2, 0x08 /* Private */,
+      31,    0,  613,    2, 0x08 /* Private */,
+      32,    0,  614,    2, 0x08 /* Private */,
+      33,    0,  615,    2, 0x08 /* Private */,
+      34,    0,  616,    2, 0x08 /* Private */,
+      35,    0,  617,    2, 0x08 /* Private */,
+      36,    0,  618,    2, 0x08 /* Private */,
+      37,    0,  619,    2, 0x08 /* Private */,
+      38,    0,  620,    2, 0x08 /* Private */,
+      39,    0,  621,    2, 0x08 /* Private */,
+      40,    0,  622,    2, 0x08 /* Private */,
+      41,    0,  623,    2, 0x08 /* Private */,
+      42,    0,  624,    2, 0x08 /* Private */,
+      43,    0,  625,    2, 0x08 /* Private */,
+      44,    0,  626,    2, 0x08 /* Private */,
+      45,    0,  627,    2, 0x08 /* Private */,
+      46,    0,  628,    2, 0x08 /* Private */,
+      47,    0,  629,    2, 0x08 /* Private */,
+      48,    0,  630,    2, 0x08 /* Private */,
+      49,    0,  631,    2, 0x08 /* Private */,
+      50,    0,  632,    2, 0x08 /* Private */,
+      51,    0,  633,    2, 0x08 /* Private */,
+      52,    0,  634,    2, 0x08 /* Private */,
+      53,    0,  635,    2, 0x08 /* Private */,
+      54,    0,  636,    2, 0x08 /* Private */,
+      55,    0,  637,    2, 0x08 /* Private */,
+      56,    0,  638,    2, 0x08 /* Private */,
+      57,    0,  639,    2, 0x08 /* Private */,
+      58,    0,  640,    2, 0x08 /* Private */,
+      59,    0,  641,    2, 0x08 /* Private */,
+      60,    0,  642,    2, 0x08 /* Private */,
+      61,    0,  643,    2, 0x08 /* Private */,
+      62,    0,  644,    2, 0x08 /* Private */,
+      63,    0,  645,    2, 0x08 /* Private */,
+      64,    0,  646,    2, 0x08 /* Private */,
+      65,    0,  647,    2, 0x08 /* Private */,
+      66,    0,  648,    2, 0x08 /* Private */,
+      67,    0,  649,    2, 0x08 /* Private */,
+      68,    0,  650,    2, 0x08 /* Private */,
+      69,    0,  651,    2, 0x08 /* Private */,
+      70,    0,  652,    2, 0x08 /* Private */,
+      71,    0,  653,    2, 0x08 /* Private */,
+      72,    0,  654,    2, 0x08 /* Private */,
+      73,    0,  655,    2, 0x08 /* Private */,
+      74,    0,  656,    2, 0x08 /* Private */,
+      75,    0,  657,    2, 0x08 /* Private */,
+      76,    0,  658,    2, 0x08 /* Private */,
+      77,    0,  659,    2, 0x08 /* Private */,
+      78,    0,  660,    2, 0x08 /* Private */,
+      79,    0,  661,    2, 0x08 /* Private */,
+      80,    0,  662,    2, 0x08 /* Private */,
+      81,    0,  663,    2, 0x08 /* Private */,
+      82,    0,  664,    2, 0x08 /* Private */,
+      83,    0,  665,    2, 0x08 /* Private */,
+      84,    0,  666,    2, 0x08 /* Private */,
+      85,    0,  667,    2, 0x08 /* Private */,
+      86,    0,  668,    2, 0x08 /* Private */,
+      87,    0,  669,    2, 0x08 /* Private */,
+      88,    0,  670,    2, 0x08 /* Private */,
+      89,    0,  671,    2, 0x08 /* Private */,
+      90,    0,  672,    2, 0x08 /* Private */,
+      91,    0,  673,    2, 0x08 /* Private */,
+      92,    0,  674,    2, 0x08 /* Private */,
+      93,    0,  675,    2, 0x08 /* Private */,
+      94,    0,  676,    2, 0x08 /* Private */,
+      95,    0,  677,    2, 0x08 /* Private */,
+      96,    0,  678,    2, 0x08 /* Private */,
+      97,    0,  679,    2, 0x08 /* Private */,
+      98,    0,  680,    2, 0x08 /* Private */,
+      99,    0,  681,    2, 0x08 /* Private */,
+     100,    0,  682,    2, 0x08 /* Private */,
+     101,    0,  683,    2, 0x08 /* Private */,
+     102,    0,  684,    2, 0x08 /* Private */,
+     103,    0,  685,    2, 0x08 /* Private */,
+     104,    0,  686,    2, 0x08 /* Private */,
+     105,    0,  687,    2, 0x08 /* Private */,
+     106,    0,  688,    2, 0x08 /* Private */,
+     107,    0,  689,    2, 0x08 /* Private */,
+     108,    0,  690,    2, 0x08 /* Private */,
+     109,    0,  691,    2, 0x08 /* Private */,
+     110,    0,  692,    2, 0x08 /* Private */,
+     111,    0,  693,    2, 0x08 /* Private */,
+     112,    0,  694,    2, 0x08 /* Private */,
+     113,    0,  695,    2, 0x08 /* Private */,
+     114,    0,  696,    2, 0x08 /* Private */,
+     115,    0,  697,    2, 0x08 /* Private */,
+
+ // slots: parameters
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+
+       0        // eod
+};
+
+void EditorCoreTests::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        auto *_t = static_cast<EditorCoreTests *>(_o);
+        Q_UNUSED(_t)
+        switch (_id) {
+        case 0: _t->editorCursorOwnsMovementSelectionAndPreferredColumn(); break;
+        case 1: _t->editorCursorClampsExternalPositionsToDocument(); break;
+        case 2: _t->floatingActionMenuStaysInsideShrinkingPane(); break;
+        case 3: _t->normalizedScrollBarMapsBottomToFullRange(); break;
+        case 4: _t->scrollSummaryTracksCursorLineIndependentlyOfViewport(); break;
+        case 5: _t->lineIndexSingleLineEditUsesDeferredSuffixDelta(); break;
+        case 6: _t->lineIndexSustainedFrontTypingStaysBounded(); break;
+        case 7: _t->lineIndexRandomCrossLineTypingStaysBounded(); break;
+        case 8: _t->lineIndexMaterializesDeferredDeltasForMultilineEdit(); break;
+        case 9: _t->lineIndexLargeStructuralEditNearTopStaysBounded(); break;
+        case 10: _t->lineIndexLargeDeferredOffsetsMaterializeLinearly(); break;
+        case 11: _t->lineIndexAdoptsLoadedStartsWithoutForegroundScan(); break;
+        case 12: _t->lineIndexRandomStructuralEditsMatchPlainTextModel(); break;
+        case 13: _t->documentModelRandomEditsMatchPlainTextModel(); break;
+        case 14: _t->asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo(); break;
+        case 15: _t->consecutiveTypingCoalescesIntoSingleAddSpan(); break;
+        case 16: _t->sessionUndoRedoPropertiesTrackHistoryBranches(); break;
+        case 17: _t->documentGrowthLimitRejectsAllGrowthPaths(); break;
+        case 18: _t->documentGrowthLimitAllowsNonGrowingEditsAndHistory(); break;
+        case 19: _t->workspaceForwardsDocumentGrowthLimitError(); break;
+        case 20: _t->dirtyStateTracksUndoRedoAndSavedHistoryNode(); break;
+        case 21: _t->standardClipboardShortcutsEditThroughController(); break;
+        case 22: _t->largeSelectionCopyDefersTextMaterialization(); break;
+        case 23: _t->cutClipboardSliceSurvivesSessionDestruction(); break;
+        case 24: _t->largeInternalClipboardPasteUsesSharedSliceAndSupportsUndoRedo(); break;
+        case 25: _t->internalSlicePasteReplacesSelectionAndRestoresItOnUndo(); break;
+        case 26: _t->externalClipboardTextPasteRemainsCompatible(); break;
+        case 27: _t->inputMethodPreeditCommitsAsSingleUndoableCommand(); break;
+        case 28: _t->inputMethodReplacementRangeIsHonored(); break;
+        case 29: _t->inputMethodQueryStaysBoundedOn100MiBDocument(); break;
+        case 30: _t->snapshotStaysStableAfterCoalescedAppend(); break;
+        case 31: _t->growingAddBufferStopsAtOneMiB(); break;
+        case 32: _t->textSliceStaysStableAfterCoalescedAppend(); break;
+        case 33: _t->textSliceCachesRelativeLineStartsForUndo(); break;
+        case 34: _t->textSliceEstimateIncludesLogicalTextPayload(); break;
+        case 35: _t->undoBudgetTrimsLargeDeletedTextPayload(); break;
+        case 36: _t->defaultUndoBudgetKeepsLargeDeletedTextPayload(); break;
+        case 37: _t->defaultUndoBudgetKeeps100MiBOversizedReplacement(); break;
+        case 38: _t->latestOversizedUndoCommandIsReleasedByNextCommand(); break;
+        case 39: _t->undoCommandBeyondOversizedSafetyLimitIsDiscarded(); break;
+        case 40: _t->undoBudgetTrimsLongSessionsWithoutPerCommandCompaction(); break;
+        case 41: _t->storageCompactionPreservesUndoSlices(); break;
+        case 42: _t->storageCompactionRejectsStaleGeneration(); break;
+        case 43: _t->editingCancelsRunningStorageCompactionAndPreservesContent(); break;
+        case 44: _t->controllerCompactsStorageAfterUndoBudgetTrim(); break;
+        case 45: _t->largeDocumentUndoCompactionMovesOffForegroundThread(); break;
+        case 46: _t->lowPieceCountLargeDocumentHonorsForcedBackgroundCompaction(); break;
+        case 47: _t->storageCompactionRepackagesPartiallyReferencedLargeBuffer(); break;
+        case 48: _t->storageCompactionCoalescesRepackedPiecesWithoutBreakingUndo(); break;
+        case 49: _t->fragmentedSmallDocumentAutoCompactsAfterManyEdits(); break;
+        case 50: _t->fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounded(); break;
+        case 51: _t->fragmented100MiBDocumentConsecutiveDeletesCoalesceAndUndo(); break;
+        case 52: _t->fragmented100MiBDocumentCompactsInBackgroundWithoutBreakingUndo(); break;
+        case 53: _t->fragmented100MiBCompactionWaitsForEditingIdle(); break;
+        case 54: _t->fragmented100MiBDocumentRandomEditsStayInteractive(); break;
+        case 55: _t->sustainedRandomEditsInHighlyFragmented100MiBDocumentStayBounded(); break;
+        case 56: _t->largeChunkedDocumentCoreOperationsStayBounded(); break;
+        case 57: _t->largeChunkedDocumentFrontNewlinesUndoRedoStayBounded(); break;
+        case 58: _t->largeChunkedDocumentDeleteAllUndoRedoStayBounded(); break;
+        case 59: _t->singleLine100MiBDeleteAllUndoUsesCachedLineStarts(); break;
+        case 60: _t->largeChunkedDocumentSelectionExtractionStaysBounded(); break;
+        case 61: _t->largeDocumentRendererPaintsVisibleRangeOnly(); break;
+        case 62: _t->largeDocumentLayoutNavigationStaysBounded(); break;
+        case 63: _t->largeDocumentKeyboardNavigationStaysBounded(); break;
+        case 64: _t->repeatedEdgeSelectionContinuesScrollingAndExtendingSelection(); break;
+        case 65: _t->largeDocumentVirtualScrollPositionStaysBounded(); break;
+        case 66: _t->longLineSelectionAndPaintClipToVisibleColumns(); break;
+        case 67: _t->layoutUsesRenderedFontAdvanceForSearchGeometry(); break;
+        case 68: _t->singleLine100MiBVisibleInteractionStaysBounded(); break;
+        case 69: _t->singleLine100MiBHorizontalScrollStaysBounded(); break;
+        case 70: _t->horizontalScrollClampsWhenLongLineLeavesViewport(); break;
+        case 71: _t->visibleHighlighterTokenizesNcWordsAndComments(); break;
+        case 72: _t->rendererReadsHighlightStoreWithoutPopulatingIt(); break;
+        case 73: _t->rendererCachesHighlightsForVisibleLinesOnly(); break;
+        case 74: _t->editingInvalidatesVisibleHighlightCache(); break;
+        case 75: _t->structuralChangesRemapUnaffectedHighlightLinesAndTokens(); break;
+        case 76: _t->sustainedVisibleHighlightCacheRemappingStaysBounded(); break;
+        case 77: _t->documentIONormalizesAndRestoresCrLfFile(); break;
+        case 78: _t->documentIORejectsRawFileAboveLimit(); break;
+        case 79: _t->sessionRejectsEditAboveMaximumLineCount(); break;
+        case 80: _t->documentIOSavesUtf8SurrogatePairsAcrossEncodingBoundaries(); break;
+        case 81: _t->documentIODetectsAndPreservesCommonEncodings(); break;
+        case 82: _t->documentIOLoadsEditsAndSaves100MiBLfFileInChunks(); break;
+        case 83: _t->documentIOLoadChunksRemainBoundedAcrossUtf8AndCrlf(); break;
+        case 84: _t->documentIOCancels100MiBAsyncLoadWithProgress(); break;
+        case 85: _t->documentIOCancels100MiBAsyncSaveWithoutReplacingTarget(); break;
+        case 86: _t->markSavedIgnoresStaleAndFutureRevisions(); break;
+        case 87: _t->multiReplaceUndoRestoresDifferentLengthText(); break;
+        case 88: _t->multiReplaceUndoRestoresDeletedText(); break;
+        case 89: _t->batchReplaceRebuildsLineIndexOnceAndStaysCorrect(); break;
+        case 90: _t->batchReplace1000MatchesIn100MiBStaysBoundedAndUndoable(); break;
+        case 91: _t->batchReplace1000MultilineMatchesIn100MiBStaysBoundedAndUndoable(); break;
+        case 92: _t->searchFindsMatchAcrossInternalScanWindowBoundary(); break;
+        case 93: _t->asyncSearchAppliesOnlyLatestQueryResult(); break;
+        case 94: _t->rapid100MiBSearchesCancelStaleWorkAndApplyLatestResult(); break;
+        case 95: _t->oversizedSearchQueryIsRejectedBeforeStarting100MiBTask(); break;
+        case 96: _t->maximumLengthSearchQueryMatchesAcrossStorageBoundary(); break;
+        case 97: _t->longSearchQueryAcrossThousandsOf100MiBFragmentsStaysBounded(); break;
+        case 98: _t->repeatedSearchesReuseSnapshotWithoutStaleResults(); break;
+        case 99: _t->searchResultsInvalidateAndRefreshAfterDocumentEdit(); break;
+        case 100: _t->rapid100MiBEditsDebounceSearchRefreshIntoOneTask(); break;
+        case 101: _t->closingSearchStops100MiBRefreshAfterLaterEdits(); break;
+        case 102: _t->closingSearchCancelsRunning100MiBTask(); break;
+        case 103: _t->searchStopsAtStoredMatchLimitAndDisablesReplaceAll(); break;
+        case 104: _t->limitedSearchFindNextAndReplaceContinuePastStoredMatches(); break;
+        case 105: _t->limitedSearchCanPageBackwardAcrossMultipleBatches(); break;
+        case 106: _t->singleReplaceUpdatesComplete100MiBResultsWithoutRescan(); break;
+        case 107: _t->singleReplaceFallsBackWhenBoundaryCreatesMatch(); break;
+        case 108: _t->replaceAllStillWorksAtLimit(); break;
+        case 109: _t->workspaceLoadingTracksOpenAndSave(); break;
+        case 110: _t->workspaceLoadingTracks100MiBOpenAndSave(); break;
+        case 111: _t->workspaceCreatesUntitledDocumentAndSavesAsQStringPath(); break;
+        case 112: _t->workspaceDirtyCloseRequiresExplicitDecision(); break;
+        case 113: _t->workspaceSaveAndCloseHonorsSavedRevision(); break;
+        default: ;
+        }
+    }
+    Q_UNUSED(_a);
+}
+
+QT_INIT_METAOBJECT const QMetaObject EditorCoreTests::staticMetaObject = { {
+    QMetaObject::SuperData::link<QObject::staticMetaObject>(),
+    qt_meta_stringdata_EditorCoreTests.data,
+    qt_meta_data_EditorCoreTests,
+    qt_static_metacall,
+    nullptr,
+    nullptr
+} };
+
+
+const QMetaObject *EditorCoreTests::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *EditorCoreTests::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_meta_stringdata_EditorCoreTests.stringdata0))
+        return static_cast<void*>(this);
+    return QObject::qt_metacast(_clname);
+}
+
+int EditorCoreTests::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QObject::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 114)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 114;
+    } else if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 114)
+            *reinterpret_cast<int*>(_a[0]) = -1;
+        _id -= 114;
+    }
+    return _id;
+}
+QT_WARNING_POP
+QT_END_MOC_NAMESPACE

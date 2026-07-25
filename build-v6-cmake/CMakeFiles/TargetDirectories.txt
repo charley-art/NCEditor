@@ -1,0 +1,5 @@
+C:/dxc/BigNCFileEditor/build-v6-cmake/CMakeFiles/BigNCFileEditor.dir
+C:/dxc/BigNCFileEditor/build-v6-cmake/CMakeFiles/edit_cache.dir
+C:/dxc/BigNCFileEditor/build-v6-cmake/CMakeFiles/rebuild_cache.dir
+C:/dxc/BigNCFileEditor/build-v6-cmake/CMakeFiles/BigNCFileEditor_autogen_timestamp_deps.dir
+C:/dxc/BigNCFileEditor/build-v6-cmake/CMakeFiles/BigNCFileEditor_autogen.dir

@@ -1,0 +1,14 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qml/Main.qml</file>
+        <file>qml/EditorWorkspaceView.qml</file>
+        <file>qml/EditorPane.qml</file>
+        <file>qml/ActionButton.qml</file>
+        <file>qml/SideActionBar.qml</file>
+        <file>qml/FloatingActionMenu.qml</file>
+        <file>qml/NormalizedScrollBar.qml</file>
+        <file>qml/FindReplaceDialog.qml</file>
+        <file>qml/ToolBarView.qml</file>
+        <file>qml/StatusBarView.qml</file>
+    </qresource>
+</RCC>

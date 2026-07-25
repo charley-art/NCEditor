@@ -1,0 +1,4 @@
+# Hashes of file build rules.
+1ad20559596c03a9e8dc122f58ee83c1 BigNCFileEditor_autogen/EWIEGA46WW/qrc_qml.cpp
+cf79e03caf36879d8626ced7f1651731 BigNCFileEditor_autogen/timestamp
+547ee7c2aaeb5a155b636c897b68694e CMakeFiles/BigNCFileEditor_autogen

@@ -1,0 +1,199 @@
+********* Start testing of EditorCoreTests *********
+Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)
+PASS   : EditorCoreTests::initTestCase()
+PASS   : EditorCoreTests::editorCursorOwnsMovementSelectionAndPreferredColumn()
+PASS   : EditorCoreTests::editorCursorClampsExternalPositionsToDocument()
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+PASS   : EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane()
+PASS   : EditorCoreTests::normalizedScrollBarMapsBottomToFullRange()
+QWARN  : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+PASS   : EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport()
+PASS   : EditorCoreTests::lineIndexSingleLineEditUsesDeferredSuffixDelta()
+PASS   : EditorCoreTests::lineIndexSustainedFrontTypingStaysBounded()
+PASS   : EditorCoreTests::lineIndexRandomCrossLineTypingStaysBounded()
+PASS   : EditorCoreTests::lineIndexMaterializesDeferredDeltasForMultilineEdit()
+PASS   : EditorCoreTests::lineIndexLargeStructuralEditNearTopStaysBounded()
+PASS   : EditorCoreTests::lineIndexLargeDeferredOffsetsMaterializeLinearly()
+PASS   : EditorCoreTests::lineIndexAdoptsLoadedStartsWithoutForegroundScan()
+PASS   : EditorCoreTests::lineIndexRandomStructuralEditsMatchPlainTextModel()
+PASS   : EditorCoreTests::pieceTableRandomEditsMatchPlainTextModel()
+PASS   : EditorCoreTests::asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo()
+PASS   : EditorCoreTests::consecutiveTypingCoalescesIntoSingleAddSpan()
+PASS   : EditorCoreTests::sessionUndoRedoPropertiesTrackHistoryBranches()
+PASS   : EditorCoreTests::documentGrowthLimitRejectsAllGrowthPaths()
+PASS   : EditorCoreTests::documentGrowthLimitAllowsNonGrowingEditsAndHistory()
+PASS   : EditorCoreTests::workspaceForwardsDocumentGrowthLimitError()
+PASS   : EditorCoreTests::dirtyStateTracksUndoRedoAndSavedHistoryNode()
+PASS   : EditorCoreTests::standardClipboardShortcutsEditThroughController()
+PASS   : EditorCoreTests::largeSelectionCopyDefersTextMaterialization()
+PASS   : EditorCoreTests::cutClipboardSliceSurvivesSessionDestruction()
+PASS   : EditorCoreTests::largeInternalClipboardPasteUsesSharedSliceAndSupportsUndoRedo()
+PASS   : EditorCoreTests::internalSlicePasteReplacesSelectionAndRestoresItOnUndo()
+PASS   : EditorCoreTests::externalClipboardTextPasteRemainsCompatible()
+PASS   : EditorCoreTests::inputMethodPreeditCommitsAsSingleUndoableCommand()
+PASS   : EditorCoreTests::inputMethodReplacementRangeIsHonored()
+PASS   : EditorCoreTests::inputMethodQueryStaysBoundedOn100MiBDocument()
+PASS   : EditorCoreTests::snapshotStaysStableAfterCoalescedAppend()
+PASS   : EditorCoreTests::growingAddBufferStopsAtOneMiB()
+PASS   : EditorCoreTests::textSliceStaysStableAfterCoalescedAppend()
+PASS   : EditorCoreTests::textSliceCachesRelativeLineStartsForUndo()
+PASS   : EditorCoreTests::textSliceEstimateIncludesLogicalTextPayload()
+PASS   : EditorCoreTests::undoBudgetTrimsLargeDeletedTextPayload()
+PASS   : EditorCoreTests::defaultUndoBudgetKeepsLargeDeletedTextPayload()
+PASS   : EditorCoreTests::defaultUndoBudgetKeeps100MiBOversizedReplacement()
+PASS   : EditorCoreTests::latestOversizedUndoCommandIsReleasedByNextCommand()
+PASS   : EditorCoreTests::undoCommandBeyondOversizedSafetyLimitIsDiscarded()
+PASS   : EditorCoreTests::undoBudgetTrimsLongSessionsWithoutPerCommandCompaction()
+PASS   : EditorCoreTests::storageCompactionPreservesUndoSlices()
+PASS   : EditorCoreTests::controllerCompactsStorageAfterUndoBudgetTrim()
+PASS   : EditorCoreTests::largeDocumentUndoCompactionMovesOffForegroundThread()
+PASS   : EditorCoreTests::lowPieceCountLargeDocumentHonorsForcedBackgroundCompaction()
+PASS   : EditorCoreTests::storageCompactionRepackagesPartiallyReferencedLargeBuffer()
+PASS   : EditorCoreTests::storageCompactionCoalescesRepackedPiecesWithoutBreakingUndo()
+PASS   : EditorCoreTests::fragmentedSmallDocumentAutoCompactsAfterManyEdits()
+PASS   : EditorCoreTests::fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounded()
+PASS   : EditorCoreTests::fragmented100MiBDocumentConsecutiveDeletesCoalesceAndUndo()
+PASS   : EditorCoreTests::fragmented100MiBDocumentCompactsInBackgroundWithoutBreakingUndo()
+PASS   : EditorCoreTests::fragmented100MiBCompactionWaitsForEditingIdle()
+PASS   : EditorCoreTests::fragmented100MiBDocumentRandomEditsStayInteractive()
+PASS   : EditorCoreTests::sustainedRandomEditsInHighlyFragmented100MiBDocumentStayBounded()
+PASS   : EditorCoreTests::largeChunkedDocumentCoreOperationsStayBounded()
+PASS   : EditorCoreTests::largeChunkedDocumentFrontNewlinesUndoRedoStayBounded()
+PASS   : EditorCoreTests::largeChunkedDocumentDeleteAllUndoRedoStayBounded()
+PASS   : EditorCoreTests::singleLine100MiBDeleteAllUndoUsesCachedLineStarts()
+PASS   : EditorCoreTests::largeChunkedDocumentSelectionExtractionStaysBounded()
+QWARN  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QWARN  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() QFontDatabase: Cannot find font directory C:/Qt/5.15.1/mingw81_64/lib/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+PASS   : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly()
+PASS   : EditorCoreTests::largeDocumentLayoutNavigationStaysBounded()
+PASS   : EditorCoreTests::largeDocumentKeyboardNavigationStaysBounded()
+PASS   : EditorCoreTests::repeatedEdgeSelectionContinuesScrollingAndExtendingSelection()
+PASS   : EditorCoreTests::largeDocumentVirtualScrollPositionStaysBounded()
+PASS   : EditorCoreTests::longLineSelectionAndPaintClipToVisibleColumns()
+PASS   : EditorCoreTests::layoutUsesRenderedFontAdvanceForSearchGeometry()
+PASS   : EditorCoreTests::singleLine100MiBVisibleInteractionStaysBounded()
+PASS   : EditorCoreTests::singleLine100MiBHorizontalScrollStaysBounded()
+PASS   : EditorCoreTests::horizontalScrollClampsWhenLongLineLeavesViewport()
+PASS   : EditorCoreTests::visibleHighlighterTokenizesNcWordsAndComments()
+PASS   : EditorCoreTests::rendererReadsHighlightStoreWithoutPopulatingIt()
+PASS   : EditorCoreTests::rendererCachesHighlightsForVisibleLinesOnly()
+PASS   : EditorCoreTests::editingInvalidatesVisibleHighlightCache()
+PASS   : EditorCoreTests::structuralChangesRemapUnaffectedHighlightLinesAndTokens()
+PASS   : EditorCoreTests::sustainedVisibleHighlightCacheRemappingStaysBounded()
+PASS   : EditorCoreTests::documentIONormalizesAndRestoresCrLfFile()
+PASS   : EditorCoreTests::documentIOSavesUtf8SurrogatePairsAcrossEncodingBoundaries()
+PASS   : EditorCoreTests::documentIODetectsAndPreservesCommonEncodings()
+PASS   : EditorCoreTests::documentIOLoadsEditsAndSaves100MiBLfFileInChunks()
+PASS   : EditorCoreTests::documentIOLoadChunksRemainBoundedAcrossUtf8AndCrlf()
+PASS   : EditorCoreTests::documentIOCancels100MiBAsyncLoadWithProgress()
+PASS   : EditorCoreTests::documentIOCancels100MiBAsyncSaveWithoutReplacingTarget()
+PASS   : EditorCoreTests::markSavedIgnoresStaleAndFutureRevisions()
+PASS   : EditorCoreTests::multiReplaceUndoRestoresDifferentLengthText()
+PASS   : EditorCoreTests::multiReplaceUndoRestoresDeletedText()
+PASS   : EditorCoreTests::batchReplaceRebuildsLineIndexOnceAndStaysCorrect()
+PASS   : EditorCoreTests::batchReplace1000MatchesIn100MiBStaysBoundedAndUndoable()
+PASS   : EditorCoreTests::batchReplace1000MultilineMatchesIn100MiBStaysBoundedAndUndoable()
+PASS   : EditorCoreTests::searchFindsMatchAcrossInternalScanWindowBoundary()
+PASS   : EditorCoreTests::asyncSearchAppliesOnlyLatestQueryResult()
+PASS   : EditorCoreTests::rapid100MiBSearchesCancelStaleWorkAndApplyLatestResult()
+PASS   : EditorCoreTests::oversizedSearchQueryIsRejectedBeforeStarting100MiBTask()
+PASS   : EditorCoreTests::maximumLengthSearchQueryMatchesAcrossStorageBoundary()
+PASS   : EditorCoreTests::longSearchQueryAcrossThousandsOf100MiBFragmentsStaysBounded()
+PASS   : EditorCoreTests::repeatedSearchesReuseSnapshotWithoutStaleResults()
+PASS   : EditorCoreTests::searchResultsInvalidateAndRefreshAfterDocumentEdit()
+PASS   : EditorCoreTests::rapid100MiBEditsDebounceSearchRefreshIntoOneTask()
+PASS   : EditorCoreTests::closingSearchStops100MiBRefreshAfterLaterEdits()
+PASS   : EditorCoreTests::closingSearchCancelsRunning100MiBTask()
+PASS   : EditorCoreTests::searchStopsAtStoredMatchLimitAndDisablesReplaceAll()
+PASS   : EditorCoreTests::limitedSearchFindNextAndReplaceContinuePastStoredMatches()
+PASS   : EditorCoreTests::limitedSearchCanPageBackwardAcrossMultipleBatches()
+PASS   : EditorCoreTests::singleReplaceUpdatesComplete100MiBResultsWithoutRescan()
+PASS   : EditorCoreTests::singleReplaceFallsBackWhenBoundaryCreatesMatch()
+PASS   : EditorCoreTests::replaceAllStillWorksAtLimit()
+PASS   : EditorCoreTests::workspaceLoadingTracksOpenAndSave()
+PASS   : EditorCoreTests::workspaceLoadingTracks100MiBOpenAndSave()
+PASS   : EditorCoreTests::workspaceCreatesUntitledDocumentAndSavesAsQStringPath()
+PASS   : EditorCoreTests::workspaceDirtyCloseRequiresExplicitDecision()
+PASS   : EditorCoreTests::workspaceSaveAndCloseHonorsSavedRevision()
+PASS   : EditorCoreTests::workspaceCloseAllConfirmsDirtyDocumentsSequentially()
+PASS   : EditorCoreTests::cleanupTestCase()
+Totals: 113 passed, 0 failed, 0 skipped, 0 blacklisted, 11588ms
+********* Finished testing of EditorCoreTests *********

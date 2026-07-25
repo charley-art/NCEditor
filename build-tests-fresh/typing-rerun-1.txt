@@ -1,0 +1,8 @@
+********* Start testing of EditorCoreTests *********
+Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)
+PASS   : EditorCoreTests::initTestCase()
+FAIL!  : EditorCoreTests::fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounded() 'elapsedMs < thresholdMs' returned FALSE. (fragmented 100MiB consecutive typing took 1578 ms, threshold 1500 ms)
+..\tests\tst_editorcore.cpp(194) : failure location
+PASS   : EditorCoreTests::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 1650ms
+********* Finished testing of EditorCoreTests *********

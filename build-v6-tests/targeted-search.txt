@@ -1,0 +1,10 @@
+********* Start testing of EditorCoreTests *********
+Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)
+PASS   : EditorCoreTests::initTestCase()
+FAIL!  : EditorCoreTests::workspaceLoadingTracks100MiBOpenAndSave() Compared values are not the same
+   Actual   (session->document()->text(0, 3)): "G00"
+   Expected (QStringLiteral("G01"))          : "G01"
+..\tests\tst_editorcore.cpp(3877) : failure location
+PASS   : EditorCoreTests::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 929ms
+********* Finished testing of EditorCoreTests *********

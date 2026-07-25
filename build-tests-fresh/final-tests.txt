@@ -1,0 +1,11 @@
+********* Start testing of ArchitectureTests *********
+Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)
+PASS   : ArchitectureTests::initTestCase()
+PASS   : ArchitectureTests::resourceBudgetRejectsGrowthBeforeMutation()
+PASS   : ArchitectureTests::resourceBudgetAggregatesAndReleasesSessions()
+PASS   : ArchitectureTests::inputControllerOnlyProducesIntent()
+PASS   : ArchitectureTests::searchEngineReturnsDetachedResult()
+PASS   : ArchitectureTests::fileCoordinatorUsesStableOperationIds()
+PASS   : ArchitectureTests::cleanupTestCase()
+Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 61ms
+********* Finished testing of ArchitectureTests *********
