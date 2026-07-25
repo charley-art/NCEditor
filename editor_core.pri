@@ -12,6 +12,7 @@ SOURCES += \
     $$EDITOR_CORE_ROOT/src/io/DocumentIO.cpp \
     $$EDITOR_CORE_ROOT/src/async/AsyncTaskService.cpp \
     $$EDITOR_CORE_ROOT/src/document/DocumentModel.cpp \
+    $$EDITOR_CORE_ROOT/src/document/PersistentRope.cpp \
     $$EDITOR_CORE_ROOT/src/document/LineIndex.cpp \
     $$EDITOR_CORE_ROOT/src/document/PieceTable.cpp \
     $$EDITOR_CORE_ROOT/src/cursor/EditorCursor.cpp \
@@ -37,6 +38,7 @@ HEADERS += \
     $$EDITOR_CORE_ROOT/src/io/TextSnapshot.h \
     $$EDITOR_CORE_ROOT/src/async/AsyncTaskService.h \
     $$EDITOR_CORE_ROOT/src/document/DocumentModel.h \
+    $$EDITOR_CORE_ROOT/src/document/PersistentRope.h \
     $$EDITOR_CORE_ROOT/src/document/LineIndex.h \
     $$EDITOR_CORE_ROOT/src/document/PieceTable.h \
     $$EDITOR_CORE_ROOT/src/document/StorageCompactionCandidate.h \

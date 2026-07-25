@@ -5,6 +5,7 @@
 #include "cursor/EditorCursor.h"
 #include "document/DocumentModel.h"
 #include "document/LineIndex.h"
+#include "document/PersistentRope.h"
 #include "editing/EditorLimits.h"
 #include "io/DocumentIO.h"
 #include "io/LoadedDocument.h"
@@ -33,6 +34,7 @@
 #include <QQmlEngine>
 #include <QQmlPropertyMap>
 #include <QQuickItem>
+#include <QRandomGenerator>
 #include <QSignalSpy>
 #include <QSemaphore>
 #include <QTemporaryDir>
@@ -265,6 +267,10 @@ class EditorCoreTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void persistentRopeSupportsEditingAndLineMapping();
+    void persistentRopeSnapshotRemainsImmutable();
+    void persistentRopeRandomEditsMatchQString();
+    void persistentRopeMaintainsTreeInvariants();
     void editorCursorOwnsMovementSelectionAndPreferredColumn();
     void editorCursorClampsExternalPositionsToDocument();
     void floatingActionMenuStaysInsideShrinkingPane();
@@ -380,6 +386,136 @@ private slots:
     void workspaceDirtyCloseRequiresExplicitDecision();
     void workspaceSaveAndCloseHonorsSavedRevision();
 };
+
+void EditorCoreTests::persistentRopeSupportsEditingAndLineMapping()
+{
+    PersistentRope rope =
+        PersistentRope::fromText(QStringLiteral("A\nBC\n\nD"));
+
+    QCOMPARE(rope.length(), 7);
+    QCOMPARE(rope.lineCount(), 4);
+    QCOMPARE(rope.lineStartOffset(0), 0);
+    QCOMPARE(rope.lineStartOffset(1), 2);
+    QCOMPARE(rope.lineStartOffset(2), 5);
+    QCOMPARE(rope.lineStartOffset(3), 6);
+    QCOMPARE(rope.lineEndOffset(0), 1);
+    QCOMPARE(rope.lineEndOffset(1), 4);
+    QCOMPARE(rope.lineEndOffset(2), 5);
+    QCOMPARE(rope.lineEndOffset(3), 7);
+    QCOMPARE(rope.lineLength(2), 0);
+    QCOMPARE(rope.lineFromOffset(5), 2);
+    QCOMPARE(rope.columnFromOffset(4), 2);
+    QCOMPARE(rope.offsetFromLineColumn(1, 20), 4);
+
+    rope = rope.replaced(2, 2, QStringLiteral("X\nYZ"));
+    QCOMPARE(rope.allText(), QStringLiteral("A\nX\nYZ\n\nD"));
+    QCOMPARE(rope.lineCount(), 5);
+
+    TextSlice slice = rope.slice(2, 5, true);
+    QCOMPARE(slice.toString(), QStringLiteral("X\nYZ\n"));
+    QCOMPARE(slice.relativeLineStarts, QVector<int>({ 2, 5 }));
+    QVERIFY(rope.invariantsHoldForTests());
+}
+
+void EditorCoreTests::persistentRopeSnapshotRemainsImmutable()
+{
+    QString source;
+    source.reserve(20000);
+    for (int i = 0; i < 2000; ++i) {
+        source += QStringLiteral("N10 G01 X1\n");
+    }
+
+    PersistentRope rope = PersistentRope::fromText(source);
+    const PersistentRope::Snapshot before = rope.snapshot();
+
+    rope = rope.replaced(0, 3, QStringLiteral("M30"));
+    rope = rope.replaced(rope.length(), 0, QStringLiteral("END\n"));
+
+    QCOMPARE(before.text(0, before.length()), source);
+    QCOMPARE(before.lineCount(), source.count(QLatin1Char('\n')) + 1);
+    QVERIFY(rope.allText() != source);
+    QVERIFY(rope.invariantsHoldForTests());
+}
+
+void EditorCoreTests::persistentRopeRandomEditsMatchQString()
+{
+    QRandomGenerator random(0x51A7E123U);
+    QString expected = QStringLiteral("N10 G54\nN20 G01 X0\nM30\n");
+    PersistentRope rope = PersistentRope::fromText(expected);
+
+    for (int operation = 0; operation < 20000; ++operation) {
+        const int offset = expected.isEmpty()
+            ? 0
+            : static_cast<int>(random.bounded(
+                  static_cast<quint32>(expected.length() + 1)));
+        const int maximumRemoval =
+            std::min(12, expected.length() - offset);
+        const int removedLength = maximumRemoval > 0
+            ? static_cast<int>(random.bounded(
+                  static_cast<quint32>(maximumRemoval + 1)))
+            : 0;
+        const int insertedLength =
+            static_cast<int>(random.bounded(13U));
+        QString inserted;
+        inserted.reserve(insertedLength);
+        for (int i = 0; i < insertedLength; ++i) {
+            const quint32 choice = random.bounded(12U);
+            inserted += choice == 0
+                ? QLatin1Char('\n')
+                : QLatin1Char('A' + static_cast<char>(choice - 1));
+        }
+
+        expected.replace(offset, removedLength, inserted);
+        rope = rope.replaced(offset, removedLength, inserted);
+
+        if (operation % 50 != 0) {
+            continue;
+        }
+        QCOMPARE(rope.allText(), expected);
+        QCOMPARE(rope.length(), expected.length());
+        QCOMPARE(rope.lineCount(),
+                 expected.count(QLatin1Char('\n')) + 1);
+        QVERIFY(rope.invariantsHoldForTests());
+
+        const int probe = expected.isEmpty()
+            ? 0
+            : static_cast<int>(random.bounded(
+                  static_cast<quint32>(expected.length() + 1)));
+        const int expectedLine =
+            expected.left(probe).count(QLatin1Char('\n'));
+        const int previousBreak =
+            probe > 0
+                ? expected.lastIndexOf(QLatin1Char('\n'), probe - 1)
+                : -1;
+        QCOMPARE(rope.lineFromOffset(probe), expectedLine);
+        QCOMPARE(rope.columnFromOffset(probe),
+                 probe - previousBreak - 1);
+    }
+
+    QCOMPARE(rope.allText(), expected);
+    QVERIFY(rope.invariantsHoldForTests());
+}
+
+void EditorCoreTests::persistentRopeMaintainsTreeInvariants()
+{
+    QString text;
+    text.reserve(2 * 1024 * 1024);
+    for (int i = 0; i < 160000; ++i) {
+        text += QStringLiteral("G01 X1 Y2\n");
+    }
+
+    PersistentRope rope = PersistentRope::fromText(text);
+    QVERIFY(rope.nodeCount() > 1);
+    QVERIFY(rope.depthForTests() < 128);
+    QVERIFY(rope.invariantsHoldForTests());
+
+    for (int i = 0; i < 5000; ++i) {
+        const int offset = (i * 7919) % (rope.length() + 1);
+        rope = rope.replaced(offset, 0, QStringLiteral("X"));
+    }
+    QVERIFY(rope.depthForTests() < 192);
+    QVERIFY(rope.invariantsHoldForTests());
+}
 
 void EditorCoreTests::editorCursorOwnsMovementSelectionAndPreferredColumn()
 {

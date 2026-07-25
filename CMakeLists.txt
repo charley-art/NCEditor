@@ -18,6 +18,7 @@ set(SOURCES
     src/io/DocumentIO.cpp
     src/async/AsyncTaskService.cpp
     src/document/DocumentModel.cpp
+    src/document/PersistentRope.cpp
     src/document/LineIndex.cpp
     src/document/PieceTable.cpp
     src/cursor/EditorCursor.cpp
@@ -44,6 +45,7 @@ set(HEADERS
     src/io/TextSnapshot.h
     src/async/AsyncTaskService.h
     src/document/DocumentModel.h
+    src/document/PersistentRope.h
     src/document/LineIndex.h
     src/document/PieceTable.h
     src/document/StorageCompactionCandidate.h
