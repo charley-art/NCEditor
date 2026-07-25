@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <limits>
 
+constexpr int PersistentRope::TargetLeafQChars;
+constexpr int PersistentRope::MaximumLeafQChars;
+
 PersistentRope::Node::Node(QString textValue,
                            quint32 priorityValue,
                            NodePtr leftValue,
@@ -465,6 +468,7 @@ PersistentRope::NodePtr PersistentRope::joinNormalized(
         PopResult rightResult = popLeftmost(right);
         QString combined = std::move(leftResult.text);
         combined += rightResult.text;
+        combined.squeeze();
         NodePtr middle = makeNode(
             std::move(combined), nextPriority(priorityState));
         return mergeTrees(
@@ -483,8 +487,10 @@ PersistentRope::NodePtr PersistentRope::buildText(
          offset += TargetLeafQChars) {
         const int take =
             std::min(TargetLeafQChars, text.length() - offset);
+        QString leafText = text.mid(offset, take);
+        leafText.squeeze();
         NodePtr leaf = makeNode(
-            text.mid(offset, take), nextPriority(priorityState));
+            std::move(leafText), nextPriority(priorityState));
         result = joinNormalized(result, leaf, priorityState);
     }
     return result;

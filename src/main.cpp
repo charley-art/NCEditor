@@ -6,6 +6,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QTimer>
 #include <QUrl>
 
 int main(int argc, char* argv[])
@@ -27,6 +28,10 @@ int main(int argc, char* argv[])
 
     if (engine.rootObjects().isEmpty()) {
         return 1;
+    }
+
+    if (app.arguments().contains(QStringLiteral("--smoke-test"))) {
+        QTimer::singleShot(250, &app, &QCoreApplication::quit);
     }
 
     return app.exec();

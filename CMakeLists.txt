@@ -13,14 +13,11 @@ set(SOURCES
     src/main.cpp
     src/workspace/EditorWorkspace.cpp
     src/session/EditorSession.cpp
-    src/session/EditorSessionStorage.cpp
     src/qmlitems/EditorViewItem.cpp
     src/io/DocumentIO.cpp
     src/async/AsyncTaskService.cpp
     src/document/DocumentModel.cpp
     src/document/PersistentRope.cpp
-    src/document/LineIndex.cpp
-    src/document/PieceTable.cpp
     src/cursor/EditorCursor.cpp
     src/editing/EditorLimits.cpp
     src/tasks/WorkspaceTaskGate.cpp
@@ -46,9 +43,6 @@ set(HEADERS
     src/async/AsyncTaskService.h
     src/document/DocumentModel.h
     src/document/PersistentRope.h
-    src/document/LineIndex.h
-    src/document/PieceTable.h
-    src/document/StorageCompactionCandidate.h
     src/document/TextSlice.h
     src/document/TextDocumentReader.h
     src/document/ChangeSet.h

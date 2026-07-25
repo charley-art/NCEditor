@@ -1,25 +1,12 @@
 #pragma once
 
+#include "document/PersistentRope.h"
+
 #include <QString>
-#include <QVector>
-
-struct TextChunk {
-    int offset = 0;
-    QString text;
-};
-
-struct TextSpan {
-    int offset = 0;
-    QString buffer;
-    int start = 0;
-    int length = 0;
-};
 
 struct TextSnapshot {
     QString filePath;
-    QString text;
-    QVector<TextChunk> chunks;
-    QVector<TextSpan> spans;
+    PersistentRope::Snapshot content;
     QString encoding = QStringLiteral("UTF-8");
     QString lineEnding = QStringLiteral("\n");
     int revision = 0;

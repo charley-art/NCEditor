@@ -106,12 +106,11 @@ EncodingChoice encodingForSave(const QString& encoding)
 
 class LineEndingNormalizer {
 public:
-    void append(const QString& text, QString& output, int outputBaseOffset, QVector<int>& lineStarts)
+    void append(const QString& text, QString& output)
     {
         if (!m_pendingCarriageReturn) {
-            const int oldLength = output.length();
             bool sawCarriageReturn = false;
-            QVector<int> lfLineStarts;
+            int lineBreaks = 0;
             for (int i = 0; i < text.length(); ++i) {
                 const QChar ch = text.at(i);
                 if (ch == QLatin1Char('\r')) {
@@ -119,13 +118,13 @@ public:
                     break;
                 }
                 if (ch == QLatin1Char('\n')) {
-                    lfLineStarts.append(outputBaseOffset + oldLength + i + 1);
+                    ++lineBreaks;
                 }
             }
             if (!sawCarriageReturn) {
                 output.append(text);
-                if (!lfLineStarts.isEmpty()) {
-                    lineStarts += lfLineStarts;
+                if (lineBreaks > 0) {
+                    m_lineCount += lineBreaks;
                     m_seenLf = true;
                 }
                 return;
@@ -136,14 +135,14 @@ public:
             if (m_pendingCarriageReturn) {
                 if (ch == QLatin1Char('\n')) {
                     output.append(QLatin1Char('\n'));
-                    lineStarts.append(outputBaseOffset + output.length());
+                    ++m_lineCount;
                     m_seenCrlf = true;
                     m_pendingCarriageReturn = false;
                     continue;
                 }
 
                 output.append(QLatin1Char('\n'));
-                lineStarts.append(outputBaseOffset + output.length());
+                ++m_lineCount;
                 m_seenCr = true;
                 m_pendingCarriageReturn = false;
             }
@@ -156,19 +155,19 @@ public:
                 }
                 output.append(ch);
                 if (ch == QLatin1Char('\n')) {
-                    lineStarts.append(outputBaseOffset + output.length());
+                    ++m_lineCount;
                 }
             }
         }
     }
 
-    void finish(QString& output, int outputBaseOffset, QVector<int>& lineStarts)
+    void finish(QString& output)
     {
         if (!m_pendingCarriageReturn) {
             return;
         }
         output.append(QLatin1Char('\n'));
-        lineStarts.append(outputBaseOffset + output.length());
+        ++m_lineCount;
         m_seenCr = true;
         m_pendingCarriageReturn = false;
     }
@@ -185,7 +184,13 @@ public:
         return QStringLiteral("\n");
     }
 
+    int lineCount() const
+    {
+        return m_lineCount;
+    }
+
 private:
+    int m_lineCount = 1;
     bool m_pendingCarriageReturn = false;
     bool m_seenCrlf = false;
     bool m_seenCr = false;
@@ -212,30 +217,6 @@ bool writeText(QIODevice& file,
             return false;
         }
         QString segment = text.mid(offset, std::min(MaxSaveEncodeChars, text.length() - offset));
-        restoreLineEndings(segment, lineEnding);
-        const QByteArray bytes = encoder.fromUnicode(segment.constData(), segment.length());
-        if (file.write(bytes) != bytes.size()) {
-            errorMessage = file.errorString();
-            return false;
-        }
-    }
-    return true;
-}
-
-bool writeTextSpan(QIODevice& file,
-                   const TextSpan& span,
-                   const QString& lineEnding,
-                   QString& errorMessage,
-                   QTextEncoder& encoder,
-                   const std::shared_ptr<std::atomic_bool>& cancelFlag = {})
-{
-    const int start = std::max(0, std::min(span.start, span.buffer.length()));
-    const int length = std::max(0, std::min(span.length, span.buffer.length() - start));
-    for (int offset = 0; offset < length; offset += MaxSaveEncodeChars) {
-        if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
-            return false;
-        }
-        QString segment = span.buffer.mid(start + offset, std::min(MaxSaveEncodeChars, length - offset));
         restoreLineEndings(segment, lineEnding);
         const QByteArray bytes = encoder.fromUnicode(segment.constData(), segment.length());
         if (file.write(bytes) != bytes.size()) {
@@ -305,7 +286,6 @@ LoadResult loadFile(const QString& filePath,
     QString currentChunk;
     currentChunk.reserve(MaxLoadedTextChunkChars);
     int chunkOffset = 0;
-    result.document.lineStarts.append(0);
 
     while (!file.atEnd()) {
         if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
@@ -320,19 +300,15 @@ LoadResult loadFile(const QString& filePath,
             return result;
         }
         normalizer.append(decoder->toUnicode(bytes.constData(), bytes.size()),
-                          currentChunk,
-                          chunkOffset,
-                          result.document.lineStarts);
+                          currentChunk);
         flushLoadedTextChunks(result.document, currentChunk, chunkOffset, false);
-        if (result.document.lineStarts.size() > EditorLimits::MaximumLineCount) {
+        if (normalizer.lineCount() > EditorLimits::MaximumLineCount) {
             result.errorMessage = QStringLiteral("Unable to open file: line count exceeds 5,000,000.");
             delete decoder;
             return result;
         }
         const qint64 documentBytes = EditorLimits::utf16Bytes(
             static_cast<qint64>(chunkOffset) + currentChunk.length())
-            + static_cast<qint64>(result.document.lineStarts.capacity())
-                * sizeof(int) * 2
             + static_cast<qint64>(result.document.chunks.capacity()) * 256
             + 4096;
         if (documentBytes > EditorLimits::MaximumDocumentMemoryBytes) {
@@ -353,21 +329,16 @@ LoadResult loadFile(const QString& filePath,
         return result;
     }
 
-    normalizer.append(decoder->toUnicode("", 0),
-                      currentChunk,
-                      chunkOffset,
-                      result.document.lineStarts);
-    normalizer.finish(currentChunk, chunkOffset, result.document.lineStarts);
+    normalizer.append(decoder->toUnicode("", 0), currentChunk);
+    normalizer.finish(currentChunk);
     flushLoadedTextChunks(result.document, currentChunk, chunkOffset, true);
     delete decoder;
 
-    if (result.document.lineStarts.size() > EditorLimits::MaximumLineCount) {
+    if (normalizer.lineCount() > EditorLimits::MaximumLineCount) {
         result.errorMessage = QStringLiteral("Unable to open file: line count exceeds 5,000,000.");
         return result;
     }
     const qint64 finalDocumentBytes = EditorLimits::utf16Bytes(chunkOffset)
-        + static_cast<qint64>(result.document.lineStarts.capacity())
-            * sizeof(int) * 2
         + static_cast<qint64>(result.document.chunks.capacity()) * 256
         + 4096;
     if (finalDocumentBytes > EditorLimits::MaximumDocumentMemoryBytes) {
@@ -417,18 +388,7 @@ SaveResult saveFile(const TextSnapshot& snapshot,
         return result;
     }
 
-    qint64 totalChars = snapshot.text.length();
-    if (!snapshot.spans.isEmpty()) {
-        totalChars = 0;
-        for (const TextSpan& span : snapshot.spans) {
-            totalChars += std::max(0, span.length);
-        }
-    } else if (!snapshot.chunks.isEmpty()) {
-        totalChars = 0;
-        for (const TextChunk& chunk : snapshot.chunks) {
-            totalChars += chunk.text.length();
-        }
-    }
+    qint64 totalChars = snapshot.content.length();
     totalChars = std::max<qint64>(1, totalChars);
     qint64 processedChars = 0;
     if (progress) {
@@ -448,34 +408,26 @@ SaveResult saveFile(const TextSnapshot& snapshot,
         return result;
     }
 
-    if (!snapshot.spans.isEmpty()) {
-        for (const TextSpan& span : snapshot.spans) {
-            if (!writeTextSpan(file, span, snapshot.lineEnding, result.errorMessage, *encoder, cancelFlag)) {
-                canceled();
-                return result;
+    bool writeFailed = false;
+    snapshot.content.forEachChunk(
+        [&](int, const QString& text) {
+            if (writeFailed || canceled()) {
+                return;
             }
-            processedChars += std::max(0, span.length);
+            if (!writeText(file, text, snapshot.lineEnding,
+                           result.errorMessage, *encoder, cancelFlag)) {
+                writeFailed = true;
+                return;
+            }
+            processedChars += text.length();
             if (progress) {
-                progress(std::min<qreal>(1.0, static_cast<qreal>(processedChars) / totalChars));
+                progress(std::min<qreal>(
+                    1.0, static_cast<qreal>(processedChars) / totalChars));
             }
-        }
-    } else if (!snapshot.chunks.isEmpty()) {
-        for (const TextChunk& chunk : snapshot.chunks) {
-            if (!writeText(file, chunk.text, snapshot.lineEnding, result.errorMessage, *encoder, cancelFlag)) {
-                canceled();
-                return result;
-            }
-            processedChars += chunk.text.length();
-            if (progress) {
-                progress(std::min<qreal>(1.0, static_cast<qreal>(processedChars) / totalChars));
-            }
-        }
-    } else {
-        if (!writeText(file, snapshot.text, snapshot.lineEnding, result.errorMessage, *encoder, cancelFlag)) {
-            canceled();
-            return result;
-        }
-        processedChars = snapshot.text.length();
+        });
+    if (writeFailed) {
+        canceled();
+        return result;
     }
 
     if (canceled()) {

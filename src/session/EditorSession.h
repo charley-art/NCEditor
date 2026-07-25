@@ -89,7 +89,6 @@ public:
     EditorViewLayout* layoutEngine();
     bool canUndo() const;
     bool canRedo() const;
-    bool storageCompactionRunning() const;
 #endif
 
     void render(QPainter* painter, const QRectF& exposedRect, qreal devicePixelRatio);
@@ -204,12 +203,6 @@ private:
                                            int removedLength,
                                            int replacementLength);
     void selectSearchMatch();
-    void considerStorageCompaction();
-    void scheduleStorageCompaction();
-    void startStorageCompaction();
-    void cancelStorageCompaction();
-    void finishStorageCompaction(bool completed);
-
 private:
     static constexpr int MaxReplaceAllMatches = 1000;
 
@@ -233,12 +226,9 @@ private:
     std::unique_ptr<SearchState> m_searchState;
     AsyncTaskService* m_async = nullptr;
     WorkspaceTaskGate* m_taskGate = nullptr;
-    std::shared_ptr<HeavyTaskToken> m_storageCompactionTaskToken;
-    std::shared_ptr<std::atomic_bool> m_storageCompactionCancelFlag;
     std::shared_ptr<HeavyTaskToken> m_searchTaskToken;
     std::shared_ptr<std::atomic_bool> m_searchCancelFlag;
     PendingSearch m_pendingSearch;
-    QTimer m_storageCompactionTimer;
     QTimer m_searchRefreshTimer;
     TextSnapshot m_cachedSearchSnapshot;
     QString m_preeditText;
@@ -248,8 +238,6 @@ private:
     int m_preeditCursor = 0;
     bool m_multiSelectMode = false;
     bool m_enabled = true;
-    bool m_storageCompactionRunning = false;
-    bool m_storageCompactionPending = false;
     bool m_searchTaskRunning = false;
     bool m_shuttingDown = false;
 };

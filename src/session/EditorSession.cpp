@@ -71,17 +71,8 @@ EditorSession::EditorSession(AsyncTaskService* async,
     m_parserService->attach(m_document.get());
     m_parserService->attachStore(m_highlightStore.get());
 
-    m_storageCompactionTimer.setSingleShot(true);
-    m_storageCompactionTimer.setInterval(200);
-    connect(&m_storageCompactionTimer, &QTimer::timeout,
-            this, &EditorSession::startStorageCompaction);
-
     connect(m_document.get(), &DocumentModel::dirtyChanged,
             this, &EditorSession::dirtyChanged);
-    connect(m_document.get(), &DocumentModel::storageCompacted, this, [this]() {
-        m_cachedSearchSnapshot = TextSnapshot();
-        m_cachedSearchSnapshotRevision = -1;
-    });
 
     connect(m_cursor.get(), &EditorCursor::positionChanged,
             this, &EditorSession::cursorChanged);
@@ -119,9 +110,6 @@ void EditorSession::shutdown()
     m_searchRefreshTimer.stop();
     m_pendingSearch.valid = false;
     cancelSearchTask();
-    m_storageCompactionTimer.stop();
-    cancelStorageCompaction();
-    m_storageCompactionTaskToken.reset();
 }
 
 bool EditorSession::initialize(LoadedDocument loaded)
@@ -132,7 +120,6 @@ bool EditorSession::initialize(LoadedDocument loaded)
         return false;
     }
     m_cursor->setPosition(0);
-    considerStorageCompaction();
     m_preeditText.clear();
     m_preeditCursor = 0;
     m_viewLayout->reset();
@@ -176,7 +163,6 @@ EditorViewLayout* EditorSession::viewportController() { return m_viewLayout.get(
 EditorViewLayout* EditorSession::layoutEngine() { return m_viewLayout.get(); }
 bool EditorSession::canUndo() const { return m_undoManager->canUndo(); }
 bool EditorSession::canRedo() const { return m_undoManager->canRedo(); }
-bool EditorSession::storageCompactionRunning() const { return m_storageCompactionRunning; }
 #endif
 
 void EditorSession::render(QPainter* painter,
@@ -946,7 +932,6 @@ void EditorSession::applyCommand(std::unique_ptr<EditCommand> command)
         emit errorOccurred(QStringLiteral("Operation exceeds the 1 MiB limit."));
         return;
     }
-    cancelStorageCompaction();
     EditResult result = m_undoManager->execute(std::move(command), *m_document);
     finishEdit(result);
 }
@@ -965,7 +950,6 @@ void EditorSession::applyHistory(EditDirection direction)
         }
         return;
     }
-    cancelStorageCompaction();
     EditResult result = redo ? m_undoManager->redo(*m_document)
                              : m_undoManager->undo(*m_document);
     finishEdit(result);
@@ -994,7 +978,6 @@ void EditorSession::finishEdit(const EditResult& result)
         m_searchRefreshTimer.start();
     }
     m_viewLayout->updateVisibleRange();
-    considerStorageCompaction();
     if (result.historyChanged) {
         emit historyChanged();
     }

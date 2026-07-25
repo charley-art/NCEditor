@@ -7,14 +7,11 @@ INCLUDEPATH += $$EDITOR_CORE_ROOT/src
 SOURCES += \
     $$EDITOR_CORE_ROOT/src/workspace/EditorWorkspace.cpp \
     $$EDITOR_CORE_ROOT/src/session/EditorSession.cpp \
-    $$EDITOR_CORE_ROOT/src/session/EditorSessionStorage.cpp \
     $$EDITOR_CORE_ROOT/src/qmlitems/EditorViewItem.cpp \
     $$EDITOR_CORE_ROOT/src/io/DocumentIO.cpp \
     $$EDITOR_CORE_ROOT/src/async/AsyncTaskService.cpp \
     $$EDITOR_CORE_ROOT/src/document/DocumentModel.cpp \
     $$EDITOR_CORE_ROOT/src/document/PersistentRope.cpp \
-    $$EDITOR_CORE_ROOT/src/document/LineIndex.cpp \
-    $$EDITOR_CORE_ROOT/src/document/PieceTable.cpp \
     $$EDITOR_CORE_ROOT/src/cursor/EditorCursor.cpp \
     $$EDITOR_CORE_ROOT/src/editing/EditorLimits.cpp \
     $$EDITOR_CORE_ROOT/src/tasks/WorkspaceTaskGate.cpp \
@@ -39,9 +36,6 @@ HEADERS += \
     $$EDITOR_CORE_ROOT/src/async/AsyncTaskService.h \
     $$EDITOR_CORE_ROOT/src/document/DocumentModel.h \
     $$EDITOR_CORE_ROOT/src/document/PersistentRope.h \
-    $$EDITOR_CORE_ROOT/src/document/LineIndex.h \
-    $$EDITOR_CORE_ROOT/src/document/PieceTable.h \
-    $$EDITOR_CORE_ROOT/src/document/StorageCompactionCandidate.h \
     $$EDITOR_CORE_ROOT/src/document/TextSlice.h \
     $$EDITOR_CORE_ROOT/src/document/TextDocumentReader.h \
     $$EDITOR_CORE_ROOT/src/document/ChangeSet.h \

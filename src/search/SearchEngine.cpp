@@ -45,11 +45,7 @@ SearchResult SearchEngine::search(const SearchRequest& request,
         prefix[i] = matched;
     }
 
-    const int documentLength = !request.snapshot.spans.isEmpty()
-        ? request.snapshot.spans.last().offset + request.snapshot.spans.last().length
-        : (!request.snapshot.chunks.isEmpty()
-               ? request.snapshot.chunks.last().offset + request.snapshot.chunks.last().text.length()
-               : request.snapshot.text.length());
+    const int documentLength = request.snapshot.content.length();
     const int startOffset = std::max(0, std::min(request.startOffset, documentLength));
     const int endOffset = request.endOffset < 0
         ? -1
@@ -129,23 +125,12 @@ SearchResult SearchEngine::search(const SearchRequest& request,
         expectedOffset = baseOffset + length;
     };
 
-    if (!request.snapshot.spans.isEmpty()) {
-        for (const TextSpan& span : request.snapshot.spans) {
-            scanSegment(span.buffer, span.start, span.length, span.offset);
-            if (stopped) {
-                break;
+    request.snapshot.content.forEachChunk(
+        [&](int offset, const QString& text) {
+            if (!stopped) {
+                scanSegment(text, 0, text.length(), offset);
             }
-        }
-    } else if (!request.snapshot.chunks.isEmpty()) {
-        for (const TextChunk& chunk : request.snapshot.chunks) {
-            scanSegment(chunk.text, 0, chunk.text.length(), chunk.offset);
-            if (stopped) {
-                break;
-            }
-        }
-    } else {
-        scanSegment(request.snapshot.text, 0, request.snapshot.text.length(), 0);
-    }
+        });
 
     if (result.canceled || isCanceled(cancelFlag)) {
         result.canceled = true;

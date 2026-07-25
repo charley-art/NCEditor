@@ -3,6 +3,7 @@
 #include "commands/UndoManager.h"
 #include "cursor/EditorCursor.h"
 #include "document/DocumentModel.h"
+#include "document/PersistentRope.h"
 #include "editing/EditorLimits.h"
 #include "io/LoadedDocument.h"
 #include "search/SearchEngine.h"
@@ -23,12 +24,6 @@ LoadedDocument makeLoadedDocument(const QString& text)
     LoadedDocument loaded;
     loaded.displayName = QStringLiteral("architecture-test.nc");
     loaded.text = text;
-    loaded.lineStarts.append(0);
-    for (int i = 0; i < text.length(); ++i) {
-        if (text.at(i) == QLatin1Char('\n')) {
-            loaded.lineStarts.append(i + 1);
-        }
-    }
     return loaded;
 }
 
@@ -43,7 +38,7 @@ private slots:
     void shrinkingEditAlwaysSucceeds();
     void undoHistoryRemainsCommandCountBounded();
     void rendererHeaderHasNoBusinessDependencies();
-    void pieceTableRemainsAQtSignalFreeStoragePrimitive();
+    void persistentRopeRemainsAQtSignalFreeStoragePrimitive();
     void documentModelOwnsStorageWithoutTextBufferFacade();
     void sessionUsesOneExplicitEditCompletionPath();
     void cursorOwnsSelectionStateUsedByCommands();
@@ -123,10 +118,10 @@ void ArchitectureTests::rendererHeaderHasNoBusinessDependencies()
     }
 }
 
-void ArchitectureTests::pieceTableRemainsAQtSignalFreeStoragePrimitive()
+void ArchitectureTests::persistentRopeRemainsAQtSignalFreeStoragePrimitive()
 {
-    const QString headerPath = QFINDTESTDATA("../src/document/PieceTable.h");
-    QVERIFY2(!headerPath.isEmpty(), "PieceTable.h test data was not found");
+    const QString headerPath = QFINDTESTDATA("../src/document/PersistentRope.h");
+    QVERIFY2(!headerPath.isEmpty(), "PersistentRope.h test data was not found");
     QFile header(headerPath);
     QVERIFY(header.open(QIODevice::ReadOnly));
     const QByteArray contents = header.readAll();
@@ -147,8 +142,9 @@ void ArchitectureTests::documentModelOwnsStorageWithoutTextBufferFacade()
     QVERIFY(header.open(QIODevice::ReadOnly));
     const QByteArray contents = header.readAll();
     QVERIFY(!contents.contains("TextBuffer"));
-    QVERIFY(contents.contains("PieceTable m_pieceTable"));
-    QVERIFY(contents.contains("LineIndex m_lineIndex"));
+    QVERIFY(contents.contains("PersistentRope m_text"));
+    QVERIFY(!contents.contains("PieceTable"));
+    QVERIFY(!contents.contains("LineIndex"));
     QVERIFY(contents.contains("friend class ReplaceCommand"));
     QVERIFY(contents.contains("friend class MultiReplaceCommand"));
 }
@@ -188,7 +184,8 @@ void ArchitectureTests::searchEngineReturnsDetachedResult()
     SearchRequest request;
     request.query = QStringLiteral("G01");
     request.requestId = 42;
-    request.snapshot.text = QStringLiteral("G00 G01 G01");
+    request.snapshot.content =
+        PersistentRope::fromText(QStringLiteral("G00 G01 G01")).snapshot();
     request.snapshot.revision = 7;
 
     const SearchResult result = SearchEngine::search(request);

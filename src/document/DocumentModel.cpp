@@ -95,15 +95,9 @@ bool DocumentModel::initialize(LoadedDocument loaded, QString* errorMessage)
         for (TextChunk& chunk : loaded.chunks) {
             chunks.append(std::move(chunk.text));
         }
-        m_pieceTable.setTextChunks(std::move(chunks));
-        if (loaded.lineStarts.isEmpty()) {
-            rebuildLineIndex();
-        } else {
-            m_lineIndex.adoptLineStarts(std::move(loaded.lineStarts));
-        }
+        m_text = PersistentRope::fromChunks(std::move(chunks));
     } else {
-        m_pieceTable.setText(loaded.text);
-        rebuildLineIndex();
+        m_text = PersistentRope::fromText(loaded.text);
     }
     m_revision = 0;
     m_savedRevision = 0;
@@ -113,8 +107,7 @@ bool DocumentModel::initialize(LoadedDocument loaded, QString* errorMessage)
     m_preparedContentStateId = -1;
     if (estimatedMemoryBytes()
         > static_cast<std::size_t>(EditorLimits::MaximumDocumentMemoryBytes)) {
-        m_pieceTable.setText(QString());
-        m_lineIndex.reset();
+        m_text = PersistentRope();
         if (errorMessage) {
             *errorMessage = QStringLiteral("无法打开文件：文档内存超过100 MiB限制。");
         }
@@ -126,12 +119,12 @@ bool DocumentModel::initialize(LoadedDocument loaded, QString* errorMessage)
 
 int DocumentModel::length() const
 {
-    return m_pieceTable.length();
+    return m_text.length();
 }
 
 int DocumentModel::lineCount() const
 {
-    return m_lineIndex.lineCount();
+    return m_text.lineCount();
 }
 
 int DocumentModel::revision() const
@@ -189,32 +182,27 @@ bool DocumentModel::isDirty() const
 
 QString DocumentModel::allText() const
 {
-    return m_pieceTable.allText();
+    return m_text.allText();
 }
 
 QString DocumentModel::text(int offset, int length) const
 {
     offset = clampOffset(offset);
-    length = std::max(0, std::min(length, m_pieceTable.length() - offset));
-    return m_pieceTable.text(offset, length);
+    length = std::max(0, std::min(length, m_text.length() - offset));
+    return m_text.text(offset, length);
 }
 
 TextSlice DocumentModel::slice(int offset, int length, bool includeLineStarts) const
 {
     offset = clampOffset(offset);
-    length = std::max(0, std::min(length, m_pieceTable.length() - offset));
-    TextSlice result = m_pieceTable.slice(offset, length);
-    if (includeLineStarts) {
-        result.relativeLineStarts = m_lineIndex.relativeLineStartsForRange(offset, length);
-        result.lineStartsKnown = true;
-    }
-    return result;
+    length = std::max(0, std::min(length, m_text.length() - offset));
+    return m_text.slice(offset, length, includeLineStarts);
 }
 
 QString DocumentModel::lineText(int line) const
 {
     const int start = lineStartOffset(line);
-    return m_pieceTable.text(start, lineEndOffset(line) - start);
+    return m_text.text(start, lineEndOffset(line) - start);
 }
 
 QString DocumentModel::lineTextRange(int line, int firstColumn, int maxLength) const
@@ -223,24 +211,17 @@ QString DocumentModel::lineTextRange(int line, int firstColumn, int maxLength) c
     const int length = lineEndOffset(line) - start;
     firstColumn = std::max(0, std::min(firstColumn, length));
     maxLength = std::max(0, std::min(maxLength, length - firstColumn));
-    return m_pieceTable.text(start + firstColumn, maxLength);
+    return m_text.text(start + firstColumn, maxLength);
 }
 
 int DocumentModel::lineStartOffset(int line) const
 {
-    line = std::max(0, std::min(line, m_lineIndex.lineCount() - 1));
-    return m_lineIndex.lineStart(line);
+    return m_text.lineStartOffset(line);
 }
 
 int DocumentModel::lineEndOffset(int line) const
 {
-    line = std::max(0, std::min(line, m_lineIndex.lineCount() - 1));
-    const int start = m_lineIndex.lineStart(line);
-    int end = m_lineIndex.nextLineStart(line, m_pieceTable.length());
-    if (end > start && m_pieceTable.charAt(end - 1) == QLatin1Char('\n')) {
-        --end;
-    }
-    return end;
+    return m_text.lineEndOffset(line);
 }
 
 int DocumentModel::lineLength(int line) const
@@ -250,59 +231,49 @@ int DocumentModel::lineLength(int line) const
 
 void DocumentModel::forEachChunk(const std::function<void(int offset, const QString& text)>& visitor) const
 {
-    m_pieceTable.forEachChunk(visitor);
+    m_text.forEachChunk(visitor);
 }
 
 int DocumentModel::lineFromOffset(int offset) const
 {
-    return m_lineIndex.lineFromOffset(clampOffset(offset));
+    return m_text.lineFromOffset(clampOffset(offset));
 }
 
 int DocumentModel::columnFromOffset(int offset) const
 {
-    return m_lineIndex.columnFromOffset(clampOffset(offset));
+    return m_text.columnFromOffset(clampOffset(offset));
 }
 
 int DocumentModel::offsetFromLineColumn(int line, int column) const
 {
-    line = std::max(0, std::min(line, m_lineIndex.lineCount() - 1));
-    const int start = lineStartOffset(line);
-    const int end = lineEndOffset(line);
-    return std::max(start, std::min(start + std::max(0, column), end));
+    return m_text.offsetFromLineColumn(line, column);
 }
 
 int DocumentModel::lineBreakCount(int offset, int length) const
 {
     offset = clampOffset(offset);
-    length = std::max(0, std::min(length, m_pieceTable.length() - offset));
-    return m_lineIndex.lineBreakCountForRange(offset, length);
+    length = std::max(0, std::min(length, m_text.length() - offset));
+    return m_text.lineBreakCount(offset, length);
 }
 
 DocumentMutationResult DocumentModel::replace(int offset, int length, const QString& text)
 {
     offset = clampOffset(offset);
-    length = std::max(0, std::min(length, m_pieceTable.length() - offset));
-    const int firstAffectedLine = m_lineIndex.lineFromOffset(offset);
-    const int lastAffectedLine = m_lineIndex.lineFromOffset(offset + length);
+    length = std::max(0, std::min(length, m_text.length() - offset));
+    const int firstAffectedLine = m_text.lineFromOffset(offset);
+    const int lastAffectedLine = m_text.lineFromOffset(offset + length);
     const int removedLineBreaks = lastAffectedLine - firstAffectedLine;
-    const int insertedLineBreaks = text.count(QLatin1Char('\n'));
+    PersistentRope candidate = m_text.replaced(offset, length, text);
     QString errorMessage;
-    if (!validateMutation(length,
-                          text.length(),
-                          removedLineBreaks,
-                          insertedLineBreaks,
-                          static_cast<qint64>(text.length()) * sizeof(QChar),
-                          text.isEmpty() ? 0 : 1,
-                          &errorMessage)) {
+    if (!validateCandidate(candidate, text.isEmpty(), &errorMessage)) {
         return rejectedMutation(errorMessage);
     }
 
     const bool wasDirty = isDirty();
     const bool lineStructureChanged = text.contains(QLatin1Char('\n')) || removedLineBreaks > 0;
-    const int oldLineCount = m_lineIndex.lineCount();
-    m_pieceTable.replace(offset, length, text);
-    m_lineIndex.replace(offset, length, text);
-    const int lineDelta = m_lineIndex.lineCount() - oldLineCount;
+    const int oldLineCount = m_text.lineCount();
+    m_text = std::move(candidate);
+    const int lineDelta = m_text.lineCount() - oldLineCount;
     ++m_revision;
     advanceContentState();
 
@@ -328,28 +299,21 @@ DocumentMutationResult DocumentModel::replaceWithSlice(int offset,
                                                        const TextSlice& text)
 {
     offset = clampOffset(offset);
-    length = std::max(0, std::min(length, m_pieceTable.length() - offset));
-    const int firstAffectedLine = m_lineIndex.lineFromOffset(offset);
-    const int lastAffectedLine = m_lineIndex.lineFromOffset(offset + length);
+    length = std::max(0, std::min(length, m_text.length() - offset));
+    const int firstAffectedLine = m_text.lineFromOffset(offset);
+    const int lastAffectedLine = m_text.lineFromOffset(offset + length);
     const int removedLineBreaks = lastAffectedLine - firstAffectedLine;
-    const int insertedLineBreaks = text.lineBreakCount();
+    PersistentRope candidate = m_text.replacedWithSlice(offset, length, text);
     QString errorMessage;
-    if (!validateMutation(length,
-                          text.length(),
-                          removedLineBreaks,
-                          insertedLineBreaks,
-                          m_pieceTable.additionalStorageBytes(text),
-                          text.spans.size(),
-                          &errorMessage)) {
+    if (!validateCandidate(candidate, text.isEmpty(), &errorMessage)) {
         return rejectedMutation(errorMessage);
     }
 
     const bool wasDirty = isDirty();
     const bool lineStructureChanged = sliceContainsNewline(text) || removedLineBreaks > 0;
-    const int oldLineCount = m_lineIndex.lineCount();
-    m_pieceTable.replaceWithSlice(offset, length, text);
-    m_lineIndex.replace(offset, length, text);
-    const int lineDelta = m_lineIndex.lineCount() - oldLineCount;
+    const int oldLineCount = m_text.lineCount();
+    m_text = std::move(candidate);
+    const int lineDelta = m_text.lineCount() - oldLineCount;
     ++m_revision;
     advanceContentState();
 
@@ -373,54 +337,38 @@ DocumentMutationResult DocumentModel::replaceRanges(
     const QVector<QPair<int, int>>& ranges,
     const QString& text)
 {
-    const QVector<QPair<int, int>> normalized = normalizeRanges(ranges, m_pieceTable.length());
+    const QVector<QPair<int, int>> normalized = normalizeRanges(ranges, m_text.length());
     if (normalized.isEmpty()) {
         return rejectedMutation(QStringLiteral("没有可修改的文档范围。"));
     }
 
-    qint64 removedLength = 0;
-    qint64 removedLineBreaks = 0;
-    for (const QPair<int, int>& range : normalized) {
-        removedLength += range.second;
-        removedLineBreaks += m_lineIndex.lineBreakCountForRange(range.first,
-                                                                 range.second);
+    PersistentRope candidate = m_text;
+    for (int i = normalized.size() - 1; i >= 0; --i) {
+        candidate = candidate.replaced(
+            normalized.at(i).first, normalized.at(i).second, text);
     }
-    const qint64 insertedLineBreaks = static_cast<qint64>(
-        text.count(QLatin1Char('\n'))) * normalized.size();
-    const qint64 insertedLength = static_cast<qint64>(text.length())
-        * normalized.size();
     QString errorMessage;
-    if (!validateMutation(removedLength,
-                          insertedLength,
-                          removedLineBreaks,
-                          insertedLineBreaks,
-                          insertedLength * sizeof(QChar),
-                          text.isEmpty() ? 0 : normalized.size(),
-                          &errorMessage)) {
+    if (!validateCandidate(candidate, text.isEmpty(), &errorMessage)) {
         return rejectedMutation(errorMessage);
     }
 
     const bool wasDirty = isDirty();
-    const int firstAffectedLine = m_lineIndex.lineFromOffset(normalized.first().first);
+    const int firstAffectedLine = m_text.lineFromOffset(normalized.first().first);
     const QPair<int, int>& lastRange = normalized.last();
-    const int lastAffectedLine = m_lineIndex.lineFromOffset(lastRange.first + lastRange.second);
+    const int lastAffectedLine = m_text.lineFromOffset(
+        lastRange.first + lastRange.second);
     bool removesLineBreak = false;
     for (const QPair<int, int>& range : normalized) {
-        if (m_lineIndex.lineFromOffset(range.first + range.second)
-            != m_lineIndex.lineFromOffset(range.first)) {
+        if (m_text.lineFromOffset(range.first + range.second)
+            != m_text.lineFromOffset(range.first)) {
             removesLineBreak = true;
             break;
         }
     }
     const bool lineStructureChanged = text.contains(QLatin1Char('\n')) || removesLineBreak;
-    const int oldLineCount = m_lineIndex.lineCount();
-    for (int i = normalized.size() - 1; i >= 0; --i) {
-        const int offset = normalized.at(i).first;
-        const int length = normalized.at(i).second;
-        m_pieceTable.replace(offset, length, text);
-        m_lineIndex.replace(offset, length, text);
-    }
-    const int lineDelta = m_lineIndex.lineCount() - oldLineCount;
+    const int oldLineCount = m_text.lineCount();
+    m_text = std::move(candidate);
+    const int lineDelta = m_text.lineCount() - oldLineCount;
     ++m_revision;
     advanceContentState();
 
@@ -452,7 +400,7 @@ DocumentMutationResult DocumentModel::replaceRangesWithSlices(
     for (int i = 0; i < inputCount; ++i) {
         const int offset = clampOffset(ranges.at(i).first);
         const int length = std::max(
-            0, std::min(ranges.at(i).second, m_pieceTable.length() - offset));
+            0, std::min(ranges.at(i).second, m_text.length() - offset));
         if (length == 0 && texts.at(i).length() == 0) {
             continue;
         }
@@ -478,55 +426,37 @@ DocumentMutationResult DocumentModel::replaceRangesWithSlices(
         normalized.append(replacement.range);
         insertedTexts.append(replacement.text);
     }
-    qint64 removedLength = 0;
-    qint64 insertedLength = 0;
-    qint64 removedLineBreaks = 0;
-    qint64 insertedLineBreaks = 0;
-    qint64 insertedPieceCount = 0;
-    qint64 insertedStorageBytes = 0;
-    for (int i = 0; i < normalized.size(); ++i) {
-        removedLength += normalized.at(i).second;
-        insertedLength += insertedTexts.at(i).length();
-        removedLineBreaks += m_lineIndex.lineBreakCountForRange(
-            normalized.at(i).first, normalized.at(i).second);
-        insertedLineBreaks += insertedTexts.at(i).lineBreakCount();
-        insertedPieceCount += insertedTexts.at(i).spans.size();
-        insertedStorageBytes += m_pieceTable.additionalStorageBytes(
-            insertedTexts.at(i));
+    PersistentRope candidate = m_text;
+    bool deletionOnly = true;
+    for (int i = normalized.size() - 1; i >= 0; --i) {
+        const TextSlice& inserted = insertedTexts.at(i);
+        candidate = candidate.replacedWithSlice(
+            normalized.at(i).first, normalized.at(i).second, inserted);
+        deletionOnly = deletionOnly && inserted.isEmpty();
     }
     QString errorMessage;
-    if (!validateMutation(removedLength,
-                          insertedLength,
-                          removedLineBreaks,
-                          insertedLineBreaks,
-                          insertedStorageBytes,
-                          insertedPieceCount,
-                          &errorMessage)) {
+    if (!validateCandidate(candidate, deletionOnly, &errorMessage)) {
         return rejectedMutation(errorMessage);
     }
 
     const bool wasDirty = isDirty();
-    const int firstAffectedLine = m_lineIndex.lineFromOffset(normalized.first().first);
+    const int firstAffectedLine = m_text.lineFromOffset(normalized.first().first);
     const QPair<int, int>& lastRange = normalized.last();
-    const int lastAffectedLine = m_lineIndex.lineFromOffset(lastRange.first + lastRange.second);
+    const int lastAffectedLine = m_text.lineFromOffset(
+        lastRange.first + lastRange.second);
     bool lineStructureChanged = false;
     for (int i = 0; i < normalized.size(); ++i) {
         const QPair<int, int>& range = normalized.at(i);
         if (sliceContainsNewline(insertedTexts.at(i))
-            || m_lineIndex.lineFromOffset(range.first + range.second)
-                != m_lineIndex.lineFromOffset(range.first)) {
+            || m_text.lineFromOffset(range.first + range.second)
+                != m_text.lineFromOffset(range.first)) {
             lineStructureChanged = true;
             break;
         }
     }
-    const int oldLineCount = m_lineIndex.lineCount();
-    for (int i = normalized.size() - 1; i >= 0; --i) {
-        const int offset = normalized.at(i).first;
-        const int length = normalized.at(i).second;
-        m_pieceTable.replaceWithSlice(offset, length, insertedTexts.at(i));
-        m_lineIndex.replace(offset, length, insertedTexts.at(i));
-    }
-    const int lineDelta = m_lineIndex.lineCount() - oldLineCount;
+    const int oldLineCount = m_text.lineCount();
+    m_text = std::move(candidate);
+    const int lineDelta = m_text.lineCount() - oldLineCount;
     ++m_revision;
     advanceContentState();
 
@@ -543,75 +473,21 @@ DocumentMutationResult DocumentModel::replaceRangesWithSlices(
     return {changes, QString(), true};
 }
 
-bool DocumentModel::storageCompactionRecommended() const
-{
-    return m_pieceTable.compactionRecommended();
-}
-
-quint64 DocumentModel::storageGeneration() const
-{
-    return m_pieceTable.storageGeneration();
-}
-
-PreparedStorageCompactionCandidate DocumentModel::selectStorageCompactionCandidate(
-    int maximumLength) const
-{
-    PreparedStorageCompactionCandidate candidate =
-        m_pieceTable.selectCompactionCandidate(maximumLength);
-    candidate.expectedDocumentRevision = m_revision;
-    return candidate;
-}
-
-bool DocumentModel::commitStorageCompactionCandidate(
-    MaterializedStorageCompactionCandidate candidate)
-{
-    if (candidate.expectedDocumentRevision != m_revision
-        || !m_pieceTable.commitCompactionCandidate(std::move(candidate))) {
-        return false;
-    }
-    m_pieceTable.finishCompaction();
-    emit storageCompacted();
-    return true;
-}
-
-std::size_t DocumentModel::storedBufferBytes() const
-{
-    return m_pieceTable.storedBufferBytes();
-}
-
 std::size_t DocumentModel::estimatedMemoryBytes() const
 {
     return sizeof(DocumentModel)
-        + m_pieceTable.estimatedMemoryBytes()
-        + m_lineIndex.estimatedMemoryBytes()
+        + m_text.estimatedMemoryBytes()
         + static_cast<std::size_t>(m_filePath.capacity()) * sizeof(QChar)
         + static_cast<std::size_t>(m_displayName.capacity()) * sizeof(QChar)
         + static_cast<std::size_t>(m_encoding.capacity()) * sizeof(QChar)
         + static_cast<std::size_t>(m_lineEnding.capacity()) * sizeof(QChar);
 }
 
-int DocumentModel::storedBufferCount() const
-{
-    return m_pieceTable.storedBufferCount();
-}
-
-int DocumentModel::pieceCount() const
-{
-    return m_pieceTable.pieceCount();
-}
-
 TextSnapshot DocumentModel::createSnapshot() const
 {
     TextSnapshot snapshot;
     snapshot.filePath = m_filePath;
-    m_pieceTable.forEachSpan([&snapshot](int offset, const QString& buffer, int start, int length) {
-        TextSpan span;
-        span.offset = offset;
-        span.buffer = buffer;
-        span.start = start;
-        span.length = length;
-        snapshot.spans.append(span);
-    });
+    snapshot.content = m_text.snapshot();
     snapshot.encoding = m_encoding;
     snapshot.lineEnding = m_lineEnding;
     snapshot.revision = m_revision;
@@ -621,21 +497,7 @@ TextSnapshot DocumentModel::createSnapshot() const
 
 TextSnapshot DocumentModel::createSearchSnapshot() const
 {
-    TextSnapshot snapshot;
-    snapshot.filePath = m_filePath;
-    m_pieceTable.forEachSpan([&snapshot](int offset, const QString& buffer, int start, int length) {
-        TextSpan span;
-        span.offset = offset;
-        span.buffer = buffer;
-        span.start = start;
-        span.length = length;
-        snapshot.spans.append(span);
-    });
-    snapshot.encoding = m_encoding;
-    snapshot.lineEnding = m_lineEnding;
-    snapshot.revision = m_revision;
-    snapshot.contentStateId = m_contentStateId;
-    return snapshot;
+    return createSnapshot();
 }
 
 void DocumentModel::markSaved(int savedRevision)
@@ -673,51 +535,43 @@ void DocumentModel::advanceContentState()
     m_contentStateId = m_nextContentStateId++;
 }
 
-void DocumentModel::rebuildLineIndex()
-{
-    m_lineIndex.reset();
-    int offset = 0;
-    m_pieceTable.forEachPiece(
-        [this, &offset](const QString& buffer, int start, int length) {
-            for (int i = 0; i < length; ++i) {
-                if (buffer.at(start + i) == QLatin1Char('\n')) {
-                    m_lineIndex.appendLineStart(offset + i + 1);
-                }
-            }
-            offset += length;
-        });
-}
-
 int DocumentModel::clampOffset(int offset) const
 {
-    return std::max(0, std::min(offset, m_pieceTable.length()));
+    return std::max(0, std::min(offset, m_text.length()));
 }
 
 bool DocumentModel::validateInitialDocument(const LoadedDocument& loaded,
                                             QString* errorMessage) const
 {
     qint64 textBytes = EditorLimits::utf16Bytes(loaded.text.length());
+    qint64 textLength = loaded.text.length();
     qint64 lineCount = 1;
     if (!loaded.chunks.isEmpty()) {
         textBytes = 0;
+        textLength = 0;
         for (const TextChunk& chunk : loaded.chunks) {
             textBytes += EditorLimits::utf16Bytes(chunk.text.length());
+            textLength += chunk.text.length();
         }
     }
-    if (!loaded.lineStarts.isEmpty()) {
-        lineCount = loaded.lineStarts.size();
-    } else {
-        qint64 lineBreaks = loaded.text.count(QLatin1Char('\n'));
-        for (const TextChunk& chunk : loaded.chunks) {
-            lineBreaks += chunk.text.count(QLatin1Char('\n'));
+    qint64 lineBreaks = loaded.text.count(QLatin1Char('\n'));
+    for (const TextChunk& chunk : loaded.chunks) {
+        lineBreaks += chunk.text.count(QLatin1Char('\n'));
+    }
+    lineCount += lineBreaks;
+
+    if (textLength > std::numeric_limits<int>::max()) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral(
+                "无法打开文件：文档长度超过内部位置上限。");
         }
-        lineCount += lineBreaks;
+        return false;
     }
 
-    const qint64 pieceCount = loaded.chunks.isEmpty() ? 1 : loaded.chunks.size();
+    const qint64 leafCount = std::max<qint64>(
+        1, (textLength + 8191) / 8192);
     const qint64 estimatedBytes = textBytes
-        + lineCount * static_cast<qint64>(sizeof(int) * 2)
-        + pieceCount * 256
+        + leafCount * 128
         + 4096;
     if (lineCount > EditorLimits::MaximumLineCount) {
         if (errorMessage) {
@@ -734,42 +588,28 @@ bool DocumentModel::validateInitialDocument(const LoadedDocument& loaded,
     return true;
 }
 
-bool DocumentModel::validateMutation(qint64 removedLength,
-                                     qint64 insertedLength,
-                                     qint64 removedLineBreaks,
-                                     qint64 insertedLineBreaks,
-                                     qint64 insertedStorageBytes,
-                                     qint64 insertedPieceCount,
-                                     QString* errorMessage) const
+bool DocumentModel::validateCandidate(const PersistentRope& candidate,
+                                      bool deletionOnly,
+                                      QString* errorMessage) const
 {
-    const qint64 resultingLength = static_cast<qint64>(length())
-        - removedLength + insertedLength;
-    const qint64 resultingLineCount = static_cast<qint64>(lineCount())
-        - removedLineBreaks + insertedLineBreaks;
-    if (resultingLength > std::numeric_limits<int>::max()) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral("操作被拒绝：文档长度超过内部位置上限。");
-        }
-        return false;
-    }
-    if (resultingLineCount > EditorLimits::MaximumLineCount) {
+    if (candidate.lineCount() > EditorLimits::MaximumLineCount) {
         if (errorMessage) {
             *errorMessage = QStringLiteral("操作被拒绝：文档不能超过500万行。");
         }
         return false;
     }
-    if (insertedLength == 0) {
+    if (deletionOnly) {
         return true;
     }
 
-    const qint64 lineIndexGrowth = std::max<qint64>(0, insertedLineBreaks)
-        * static_cast<qint64>(sizeof(int) * 2);
-    const qint64 pieceGrowth = std::max<qint64>(0, insertedPieceCount) * 256;
-    const qint64 estimatedPeak = static_cast<qint64>(estimatedMemoryBytes())
-        + std::max<qint64>(0, insertedStorageBytes)
-        + lineIndexGrowth
-        + pieceGrowth;
-    if (estimatedPeak > EditorLimits::MaximumDocumentMemoryBytes) {
+    const std::size_t candidateBytes = sizeof(DocumentModel)
+        + candidate.estimatedMemoryBytes()
+        + static_cast<std::size_t>(m_filePath.capacity()) * sizeof(QChar)
+        + static_cast<std::size_t>(m_displayName.capacity()) * sizeof(QChar)
+        + static_cast<std::size_t>(m_encoding.capacity()) * sizeof(QChar)
+        + static_cast<std::size_t>(m_lineEnding.capacity()) * sizeof(QChar);
+    if (candidateBytes
+        > static_cast<std::size_t>(EditorLimits::MaximumDocumentMemoryBytes)) {
         if (errorMessage) {
             *errorMessage = QStringLiteral("操作被拒绝：文档内存将超过100 MiB限制。");
         }

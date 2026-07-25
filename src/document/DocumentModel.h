@@ -1,8 +1,7 @@
 #pragma once
 
 #include "document/ChangeSet.h"
-#include "document/LineIndex.h"
-#include "document/PieceTable.h"
+#include "document/PersistentRope.h"
 #include "document/TextDocumentReader.h"
 #include "io/LoadedDocument.h"
 #include "io/TextSnapshot.h"
@@ -57,16 +56,7 @@ public:
     int offsetFromLineColumn(int line, int column) const override;
     int lineBreakCount(int offset, int length) const;
 
-    bool storageCompactionRecommended() const;
-    quint64 storageGeneration() const;
-    PreparedStorageCompactionCandidate selectStorageCompactionCandidate(
-        int maximumLength) const;
-    bool commitStorageCompactionCandidate(
-        MaterializedStorageCompactionCandidate candidate);
-    std::size_t storedBufferBytes() const;
     std::size_t estimatedMemoryBytes() const;
-    int storedBufferCount() const;
-    int pieceCount() const;
     TextSnapshot createSnapshot() const;
     TextSnapshot createSearchSnapshot() const;
     void markSaved(int savedRevision);
@@ -76,7 +66,6 @@ public:
 signals:
     void changed(const ChangeSet& changes);
     void dirtyChanged();
-    void storageCompacted();
 
 private:
     friend class ReplaceCommand;
@@ -93,21 +82,15 @@ public:
         const QVector<TextSlice>& texts);
 
 private:
-    void rebuildLineIndex();
     int clampOffset(int offset) const;
     bool validateInitialDocument(const LoadedDocument& loaded,
                                  QString* errorMessage) const;
-    bool validateMutation(qint64 removedLength,
-                          qint64 insertedLength,
-                          qint64 removedLineBreaks,
-                          qint64 insertedLineBreaks,
-                          qint64 insertedStorageBytes,
-                          qint64 insertedPieceCount,
-                          QString* errorMessage) const;
+    bool validateCandidate(const PersistentRope& candidate,
+                           bool deletionOnly,
+                           QString* errorMessage) const;
     DocumentMutationResult rejectedMutation(const QString& errorMessage);
 
-    PieceTable m_pieceTable;
-    LineIndex m_lineIndex;
+    PersistentRope m_text;
     QString m_filePath;
     QString m_displayName;
     QString m_encoding = QStringLiteral("UTF-8");

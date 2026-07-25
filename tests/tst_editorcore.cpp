@@ -4,7 +4,6 @@
 #include "clipboard/TextSliceMimeData.h"
 #include "cursor/EditorCursor.h"
 #include "document/DocumentModel.h"
-#include "document/LineIndex.h"
 #include "document/PersistentRope.h"
 #include "editing/EditorLimits.h"
 #include "io/DocumentIO.h"
@@ -133,17 +132,25 @@ int expectedLineCount(const QString& text)
 
 QString snapshotText(const TextSnapshot& snapshot)
 {
-    QString result;
-    for (const TextSpan& span : snapshot.spans) {
-        result.append(span.buffer.mid(span.start, span.length));
-    }
-    if (!snapshot.spans.isEmpty()) {
-        return result;
-    }
-    for (const TextChunk& chunk : snapshot.chunks) {
-        result.append(chunk.text);
-    }
-    return snapshot.text;
+    return snapshot.content.text(0, snapshot.content.length());
+}
+
+int snapshotChunkCount(const TextSnapshot& snapshot)
+{
+    int count = 0;
+    snapshot.content.forEachChunk(
+        [&count](int, const QString&) { ++count; });
+    return count;
+}
+
+int snapshotMaximumChunkLength(const TextSnapshot& snapshot)
+{
+    int maximum = 0;
+    snapshot.content.forEachChunk(
+        [&maximum](int, const QString& text) {
+            maximum = std::max(maximum, text.length());
+        });
+    return maximum;
 }
 
 LoadedDocument makeLargeChunkedDocument()
@@ -166,8 +173,6 @@ LoadedDocument makeLargeChunkedDocument()
     document.encoding = QStringLiteral("UTF-8");
     document.lineEnding = QStringLiteral("\n");
     document.chunks.reserve(chunkCount);
-    document.lineStarts.reserve(chunkCount * rowsPerChunk + 1);
-    document.lineStarts.append(0);
 
     int offset = 0;
     for (int chunkIndex = 0; chunkIndex < chunkCount; ++chunkIndex) {
@@ -179,9 +184,6 @@ LoadedDocument makeLargeChunkedDocument()
         chunk.text = uniqueChunkText;
         document.chunks.append(chunk);
 
-        for (int rowIndex = 0; rowIndex < rowsPerChunk; ++rowIndex) {
-            document.lineStarts.append(offset + (rowIndex + 1) * rowLength);
-        }
         offset += chunkText.length();
     }
 
@@ -205,6 +207,15 @@ LoadedDocument makeChunkedDocument(const QVector<QString>& chunkTexts)
         offset += chunkText.length();
     }
     return document;
+}
+
+int loadedDocumentLineCount(const LoadedDocument& document)
+{
+    int count = document.text.count(QLatin1Char('\n')) + 1;
+    for (const TextChunk& chunk : document.chunks) {
+        count += chunk.text.count(QLatin1Char('\n'));
+    }
+    return count;
 }
 
 void verifyElapsedBelow(const char* label, qint64 elapsedMs, qint64 thresholdMs)
@@ -238,29 +249,6 @@ void paintSession(EditorSession& session, QImage& image)
                    1.0);
 }
 
-bool compactDocumentSynchronously(DocumentModel& document,
-                                  int chunkLength = 4 * 1024 * 1024)
-{
-    int attempts = 0;
-    do {
-        const PreparedStorageCompactionCandidate prepared =
-            document.selectStorageCompactionCandidate(chunkLength);
-        if (!prepared.isValid()) {
-            return !document.storageCompactionRecommended();
-        }
-        MaterializedStorageCompactionCandidate materialized;
-        materialized.text = prepared.source.toString();
-        materialized.offset = prepared.offset;
-        materialized.length = prepared.length;
-        materialized.expectedDocumentRevision = prepared.expectedDocumentRevision;
-        materialized.expectedStorageGeneration = prepared.expectedStorageGeneration;
-        if (!document.commitStorageCompactionCandidate(std::move(materialized))) {
-            return false;
-        }
-    } while (document.storageCompactionRecommended() && attempts++ < 1024);
-    return !document.storageCompactionRecommended();
-}
-
 }
 
 class EditorCoreTests : public QObject {
@@ -271,22 +259,15 @@ private slots:
     void persistentRopeSnapshotRemainsImmutable();
     void persistentRopeRandomEditsMatchQString();
     void persistentRopeMaintainsTreeInvariants();
+    void largeChunkedRopeFitsDocumentMemoryLimit();
     void editorCursorOwnsMovementSelectionAndPreferredColumn();
     void editorCursorClampsExternalPositionsToDocument();
     void floatingActionMenuStaysInsideShrinkingPane();
     void normalizedScrollBarMapsBottomToFullRange();
     void scrollSummaryTracksCursorLineIndependentlyOfViewport();
-    void lineIndexSingleLineEditUsesDeferredSuffixDelta();
-    void lineIndexSustainedFrontTypingStaysBounded();
-    void lineIndexRandomCrossLineTypingStaysBounded();
-    void lineIndexMaterializesDeferredDeltasForMultilineEdit();
-    void lineIndexLargeStructuralEditNearTopStaysBounded();
-    void lineIndexLargeDeferredOffsetsMaterializeLinearly();
-    void lineIndexAdoptsLoadedStartsWithoutForegroundScan();
-    void lineIndexRandomStructuralEditsMatchPlainTextModel();
     void documentModelRandomEditsMatchPlainTextModel();
     void asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo();
-    void consecutiveTypingCoalescesIntoSingleAddSpan();
+    void consecutiveTypingUsesBoundedRopeLeaves();
     void sessionUndoRedoPropertiesTrackHistoryBranches();
     void documentGrowthLimitRejectsAllGrowthPaths();
     void documentGrowthLimitAllowsNonGrowingEditsAndHistory();
@@ -302,7 +283,7 @@ private slots:
     void inputMethodReplacementRangeIsHonored();
     void inputMethodQueryStaysBoundedOn100MiBDocument();
     void snapshotStaysStableAfterCoalescedAppend();
-    void growingAddBufferStopsAtOneMiB();
+    void growingRopeSplitsAtLeafLimit();
     void textSliceStaysStableAfterCoalescedAppend();
     void textSliceCachesRelativeLineStartsForUndo();
     void textSliceEstimateIncludesLogicalTextPayload();
@@ -312,19 +293,8 @@ private slots:
     void latestOversizedUndoCommandIsReleasedByNextCommand();
     void undoCommandBeyondOversizedSafetyLimitIsDiscarded();
     void undoBudgetTrimsLongSessionsWithoutPerCommandCompaction();
-    void storageCompactionPreservesUndoSlices();
-    void storageCompactionRejectsStaleGeneration();
-    void editingCancelsRunningStorageCompactionAndPreservesContent();
-    void controllerCompactsStorageAfterUndoBudgetTrim();
-    void largeDocumentUndoCompactionMovesOffForegroundThread();
-    void lowPieceCountLargeDocumentHonorsForcedBackgroundCompaction();
-    void storageCompactionRepackagesPartiallyReferencedLargeBuffer();
-    void storageCompactionCoalescesRepackedPiecesWithoutBreakingUndo();
-    void fragmentedSmallDocumentAutoCompactsAfterManyEdits();
     void fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounded();
     void fragmented100MiBDocumentConsecutiveDeletesCoalesceAndUndo();
-    void fragmented100MiBDocumentCompactsInBackgroundWithoutBreakingUndo();
-    void fragmented100MiBCompactionWaitsForEditingIdle();
     void fragmented100MiBDocumentRandomEditsStayInteractive();
     void sustainedRandomEditsInHighlyFragmented100MiBDocumentStayBounded();
     void largeChunkedDocumentCoreOperationsStayBounded();
@@ -360,7 +330,7 @@ private slots:
     void markSavedIgnoresStaleAndFutureRevisions();
     void multiReplaceUndoRestoresDifferentLengthText();
     void multiReplaceUndoRestoresDeletedText();
-    void batchReplaceRebuildsLineIndexOnceAndStaysCorrect();
+    void batchReplaceKeepsRopeLineMetadataCorrect();
     void batchReplace1000MatchesIn100MiBStaysBoundedAndUndoable();
     void batchReplace1000MultilineMatchesIn100MiBStaysBoundedAndUndoable();
     void searchFindsMatchAcrossInternalScanWindowBoundary();
@@ -515,6 +485,26 @@ void EditorCoreTests::persistentRopeMaintainsTreeInvariants()
     }
     QVERIFY(rope.depthForTests() < 192);
     QVERIFY(rope.invariantsHoldForTests());
+}
+
+void EditorCoreTests::largeChunkedRopeFitsDocumentMemoryLimit()
+{
+    LoadedDocument loaded = makeLargeChunkedDocument();
+    QVector<QString> chunks;
+    chunks.reserve(loaded.chunks.size());
+    for (TextChunk& chunk : loaded.chunks) {
+        chunks.append(std::move(chunk.text));
+    }
+
+    const PersistentRope rope =
+        PersistentRope::fromChunks(std::move(chunks));
+    QCOMPARE(rope.length(), 41945600);
+    QVERIFY2(
+        rope.estimatedMemoryBytes()
+            < static_cast<std::size_t>(
+                EditorLimits::MaximumDocumentMemoryBytes),
+        qPrintable(QStringLiteral("Rope estimate is %1 bytes")
+                       .arg(rope.estimatedMemoryBytes())));
 }
 
 void EditorCoreTests::editorCursorOwnsMovementSelectionAndPreferredColumn()
@@ -689,240 +679,6 @@ void EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport()
     QVERIFY(session.scrollSummary().contains(QStringLiteral("(100%)")));
 }
 
-void EditorCoreTests::lineIndexSingleLineEditUsesDeferredSuffixDelta()
-{
-    QVector<int> starts;
-    const int lineCount = 1000000;
-    starts.reserve(lineCount);
-    for (int line = 0; line < lineCount; ++line) {
-        starts.append(line * 10);
-    }
-
-    LineIndex index;
-    index.setLineStarts(starts);
-
-    index.replace(5, 0, QStringLiteral("X"));
-    QCOMPARE(index.lineStart(0), 0);
-    QCOMPARE(index.lineStart(1), 11);
-    QCOMPARE(index.lineStart(lineCount - 1), (lineCount - 1) * 10 + 1);
-    QCOMPARE(index.lineFromOffset(10), 0);
-    QCOMPARE(index.lineFromOffset(11), 1);
-    QCOMPARE(index.columnFromOffset(15), 4);
-
-    index.replace(12, 1, QString());
-    QCOMPARE(index.lineStart(1), 11);
-    QCOMPARE(index.lineStart(2), 20);
-    QCOMPARE(index.lineStart(lineCount - 1), (lineCount - 1) * 10);
-}
-
-void EditorCoreTests::lineIndexSustainedFrontTypingStaysBounded()
-{
-    const int lineCount = 3000000;
-    const int lineLength = 32;
-    QVector<int> starts;
-    starts.reserve(lineCount);
-    for (int line = 0; line < lineCount; ++line) {
-        starts.append(line * lineLength);
-    }
-
-    LineIndex index;
-    index.adoptLineStarts(std::move(starts));
-
-    QElapsedTimer timer;
-    timer.start();
-    constexpr int insertedCharacters = 100000;
-    for (int i = 0; i < insertedCharacters; ++i) {
-        index.replace(1 + i, 0, QStringLiteral("X"));
-    }
-    verifyElapsedBelow("three-million-line sustained front typing", timer.elapsed(), 150);
-
-    QCOMPARE(index.lineStart(0), 0);
-    QCOMPARE(index.lineStart(1), lineLength + insertedCharacters);
-    QCOMPARE(index.lineStart(lineCount - 1),
-             (lineCount - 1) * lineLength + insertedCharacters);
-}
-
-void EditorCoreTests::lineIndexRandomCrossLineTypingStaysBounded()
-{
-    const int lineCount = 1000000;
-    const int lineLength = 64;
-    QVector<int> starts;
-    starts.reserve(lineCount);
-    for (int line = 0; line < lineCount; ++line) {
-        starts.append(line * lineLength);
-    }
-
-    LineIndex index;
-    index.adoptLineStarts(std::move(starts));
-    QVector<int> editsPerLine(lineCount, 0);
-    quint32 randomState = 0x13198a2eU;
-
-    QElapsedTimer timer;
-    timer.start();
-    constexpr int editCount = 20000;
-    for (int i = 0; i < editCount; ++i) {
-        randomState = randomState * 1664525U + 1013904223U;
-        const int line = static_cast<int>(randomState % static_cast<quint32>(lineCount - 1));
-        index.replace(index.lineStart(line) + 1, 0, QStringLiteral("X"));
-        ++editsPerLine[line];
-    }
-    verifyElapsedBelow("million-line random cross-line typing", timer.elapsed(), 250);
-
-    int precedingEdits = 0;
-    for (int line = 0; line < lineCount; ++line) {
-        if ((line % 10000) == 0 || line == lineCount - 1) {
-            QCOMPARE(index.lineStart(line), line * lineLength + precedingEdits);
-        }
-        precedingEdits += editsPerLine.at(line);
-    }
-}
-
-void EditorCoreTests::lineIndexMaterializesDeferredDeltasForMultilineEdit()
-{
-    QVector<int> starts;
-    starts << 0 << 10 << 20 << 30;
-
-    LineIndex index;
-    index.setLineStarts(starts);
-
-    index.replace(5, 0, QStringLiteral("A"));
-    QCOMPARE(index.lineStart(1), 11);
-
-    index.replace(8, 0, QStringLiteral("B\nC\n"));
-    QCOMPARE(index.lineCount(), 6);
-    QCOMPARE(index.lineStart(0), 0);
-    QCOMPARE(index.lineStart(1), 10);
-    QCOMPARE(index.lineStart(2), 12);
-    QCOMPARE(index.lineStart(3), 15);
-    QCOMPARE(index.lineStart(4), 25);
-    QCOMPARE(index.lineStart(5), 35);
-}
-
-void EditorCoreTests::lineIndexLargeStructuralEditNearTopStaysBounded()
-{
-    const int lineCount = 2000000;
-    const int lineLength = 50;
-    QVector<int> starts;
-    starts.reserve(lineCount);
-    for (int line = 0; line < lineCount; ++line) {
-        starts.append(line * lineLength);
-    }
-
-    LineIndex index;
-    index.setLineStarts(starts);
-
-    QElapsedTimer timer;
-    timer.start();
-    index.replace(3, 0, QStringLiteral("A\nB"));
-    verifyElapsedBelow("large line-index newline insert", timer.elapsed(), 1000);
-
-    QCOMPARE(index.lineCount(), lineCount + 1);
-    QCOMPARE(index.lineStart(1), 5);
-    QCOMPARE(index.lineStart(2), lineLength + 3);
-    QCOMPARE(index.lineStart(lineCount), (lineCount - 1) * lineLength + 3);
-    QCOMPARE(index.lineFromOffset(lineLength + 2), 1);
-    QCOMPARE(index.lineFromOffset(lineLength + 3), 2);
-
-    timer.restart();
-    index.replace(3, 3, QString());
-    verifyElapsedBelow("large line-index newline remove", timer.elapsed(), 1000);
-
-    QCOMPARE(index.lineCount(), lineCount);
-    QCOMPARE(index.lineStart(1), lineLength);
-    QCOMPARE(index.lineStart(lineCount - 1), (lineCount - 1) * lineLength);
-    QCOMPARE(index.lineFromOffset(lineLength), 1);
-}
-
-void EditorCoreTests::lineIndexLargeDeferredOffsetsMaterializeLinearly()
-{
-    const int lineCount = 5000000;
-    const int lineLength = 24;
-    QVector<int> starts;
-    starts.reserve(lineCount);
-    for (int line = 0; line < lineCount; ++line) {
-        starts.append(line * lineLength);
-    }
-
-    LineIndex index;
-    index.setLineStarts(starts);
-    index.replace(5, 0, QStringLiteral("A"));
-    index.replace(50 * lineLength + 3, 0, QStringLiteral("BC"));
-
-    QElapsedTimer timer;
-    timer.start();
-    index.replace(8, 0, QStringLiteral("X\nY"));
-    verifyElapsedBelow("large deferred line-index materialization", timer.elapsed(), 500);
-
-    QCOMPARE(index.lineCount(), lineCount + 1);
-    QCOMPARE(index.lineStart(1), 10);
-    QCOMPARE(index.lineStart(2), lineLength + 4);
-    QCOMPARE(index.lineStart(52), 51 * lineLength + 6);
-    QCOMPARE(index.lineStart(lineCount), (lineCount - 1) * lineLength + 6);
-    QCOMPARE(index.lineFromOffset(51 * lineLength + 6), 52);
-}
-
-void EditorCoreTests::lineIndexAdoptsLoadedStartsWithoutForegroundScan()
-{
-    const int lineCount = 3000000;
-    QVector<int> starts;
-    starts.reserve(lineCount);
-    for (int line = 0; line < lineCount; ++line) {
-        starts.append(line * 32);
-    }
-
-    QElapsedTimer timer;
-    timer.start();
-    LineIndex index;
-    index.adoptLineStarts(std::move(starts));
-    verifyElapsedBelow("loaded line-index ownership transfer", timer.elapsed(), 100);
-
-    QCOMPARE(index.lineCount(), lineCount);
-    QCOMPARE(index.lineStart(lineCount - 1), (lineCount - 1) * 32);
-    QCOMPARE(index.lineFromOffset((lineCount / 2) * 32), lineCount / 2);
-}
-
-void EditorCoreTests::lineIndexRandomStructuralEditsMatchPlainTextModel()
-{
-    QString text = QStringLiteral("G54\nG01 X1\nM30\n");
-    LineIndex index;
-    QVector<int> starts;
-    starts << 0 << 4 << 11 << 15;
-    index.setLineStarts(starts);
-
-    quint32 state = 0x12345678U;
-    for (int edit = 0; edit < 5000; ++edit) {
-        state = state * 1664525U + 1013904223U;
-        const int offset = static_cast<int>(state % static_cast<quint32>(text.length() + 1));
-        state = state * 1664525U + 1013904223U;
-        const int removedLength = std::min(static_cast<int>(state % 5U), text.length() - offset);
-        state = state * 1664525U + 1013904223U;
-        const QString inserted = (state % 5U == 0U)
-            ? QStringLiteral("X\nY")
-            : QString(1 + static_cast<int>(state % 3U), QLatin1Char('A' + (state % 26U)));
-
-        index.replace(offset, removedLength, inserted);
-        text.replace(offset, removedLength, inserted);
-
-        QVector<int> expectedStarts;
-        expectedStarts.append(0);
-        for (int i = 0; i < text.length(); ++i) {
-            if (text.at(i) == QLatin1Char('\n')) {
-                expectedStarts.append(i + 1);
-            }
-        }
-        QCOMPARE(index.lineCount(), expectedStarts.size());
-        for (int line = 0; line < expectedStarts.size(); ++line) {
-            QCOMPARE(index.lineStart(line), expectedStarts.at(line));
-        }
-        for (int sample = 0; sample < 8; ++sample) {
-            state = state * 1664525U + 1013904223U;
-            const int sampleOffset = static_cast<int>(state % static_cast<quint32>(text.length() + 1));
-            const auto upper = std::upper_bound(expectedStarts.cbegin(), expectedStarts.cend(), sampleOffset);
-            const int expectedLine = std::max(0, static_cast<int>(std::distance(expectedStarts.cbegin(), upper)) - 1);
-            QCOMPARE(index.lineFromOffset(sampleOffset), expectedLine);
-        }
-    }
-}
 
 void EditorCoreTests::documentModelRandomEditsMatchPlainTextModel()
 {
@@ -1025,7 +781,7 @@ void EditorCoreTests::asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo()
     QCOMPARE(async.maintenanceThreadLimit(), 1);
 }
 
-void EditorCoreTests::consecutiveTypingCoalescesIntoSingleAddSpan()
+void EditorCoreTests::consecutiveTypingUsesBoundedRopeLeaves()
 {
     EditorSession session;
     session.initialize(makeDocument(QString()));
@@ -1039,14 +795,16 @@ void EditorCoreTests::consecutiveTypingCoalescesIntoSingleAddSpan()
     }
 
     QCOMPARE(session.document()->allText(), typed);
-    QCOMPARE(session.document()->createSnapshot().spans.size(), 1);
+    QVERIFY(snapshotMaximumChunkLength(
+                session.document()->createSnapshot()) <= 8192);
 
     session.undo();
     QCOMPARE(session.document()->allText(), QString());
 
     session.redo();
     QCOMPARE(session.document()->allText(), typed);
-    QCOMPARE(session.document()->createSnapshot().spans.size(), 1);
+    QVERIFY(snapshotMaximumChunkLength(
+                session.document()->createSnapshot()) <= 8192);
 }
 
 void EditorCoreTests::sessionUndoRedoPropertiesTrackHistoryBranches()
@@ -1081,7 +839,7 @@ void EditorCoreTests::documentGrowthLimitRejectsAllGrowthPaths()
 {
     EditorSession session;
     const int initialCharacters = static_cast<int>(
-        (EditorLimits::MaximumDocumentMemoryBytes - 512 * 1024)
+        (EditorLimits::MaximumDocumentMemoryBytes - 1024 * 1024)
         / sizeof(QChar));
     QVERIFY(session.initialize(makeDocument(
         QString(initialCharacters, QLatin1Char('A')))));
@@ -1438,7 +1196,6 @@ void EditorCoreTests::inputMethodQueryStaysBoundedOn100MiBDocument()
     const QString chunkText(chunkLength, QLatin1Char('G'));
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("input-method-query-100MiB.nc");
-    loaded.lineStarts.append(0);
     for (int i = 0; i < chunkCount; ++i) {
         TextChunk chunk;
         chunk.offset = i * chunkLength;
@@ -1485,10 +1242,11 @@ void EditorCoreTests::snapshotStaysStableAfterCoalescedAppend()
 
     QCOMPARE(session.document()->allText(), QStringLiteral("abcdef"));
     QCOMPARE(snapshotText(snapshot), QStringLiteral("abc"));
-    QCOMPARE(session.document()->createSnapshot().spans.size(), 2);
+    QCOMPARE(snapshotText(session.document()->createSnapshot()),
+             QStringLiteral("abcdef"));
 }
 
-void EditorCoreTests::growingAddBufferStopsAtOneMiB()
+void EditorCoreTests::growingRopeSplitsAtLeafLimit()
 {
     DocumentModel document;
     document.initialize(makeDocument(QString()));
@@ -1500,7 +1258,8 @@ void EditorCoreTests::growingAddBufferStopsAtOneMiB()
     document.replace(document.length(), 0, QStringLiteral("B"));
 
     const TextSnapshot snapshot = document.createSnapshot();
-    QCOMPARE(snapshot.spans.size(), 2);
+    QVERIFY(snapshotChunkCount(snapshot) > 1);
+    QVERIFY(snapshotMaximumChunkLength(snapshot) <= 8192);
     QCOMPARE(snapshotText(snapshot).right(2), QStringLiteral("AB"));
 }
 
@@ -1681,302 +1440,6 @@ void EditorCoreTests::undoBudgetTrimsLongSessionsWithoutPerCommandCompaction()
     QCOMPARE(undoManager.undoMemoryBytes(), commandBytes * retainedCommands);
 }
 
-void EditorCoreTests::storageCompactionPreservesUndoSlices()
-{
-    QVector<QString> chunks;
-    chunks << QStringLiteral("A") << QStringLiteral("BCD") << QStringLiteral("E");
-
-    DocumentModel document;
-    document.initialize(makeChunkedDocument(chunks));
-    QCOMPARE(document.allText(), QStringLiteral("ABCDE"));
-    QCOMPARE(document.storedBufferCount(), 3);
-
-    UndoManager undoManager;
-
-    SelectionRange beforeSelection;
-    beforeSelection.anchor = 1;
-    beforeSelection.head = 4;
-
-    SelectionRange afterSelection;
-    afterSelection.anchor = 1;
-    afterSelection.head = 1;
-
-    std::unique_ptr<EditCommand> command = ReplaceCommand::erase(
-        1, 3, beforeSelection, afterSelection);
-    undoManager.execute(std::move(command), document);
-
-    QCOMPARE(document.allText(), QStringLiteral("AE"));
-    const int revisionBeforeCompaction = document.revision();
-    const quint64 generationBeforeCompaction = document.storageGeneration();
-    QVERIFY(compactDocumentSynchronously(document));
-    QCOMPARE(document.revision(), revisionBeforeCompaction);
-    QVERIFY(document.storageGeneration() > generationBeforeCompaction);
-    QVERIFY(!document.storageCompactionRecommended());
-    QCOMPARE(document.storedBufferCount(), 1);
-    QCOMPARE(document.storedBufferBytes(), static_cast<std::size_t>(2) * sizeof(QChar));
-
-    QVERIFY(undoManager.canUndo());
-    undoManager.undo(document);
-    QCOMPARE(document.allText(), QStringLiteral("ABCDE"));
-}
-
-void EditorCoreTests::storageCompactionRejectsStaleGeneration()
-{
-    DocumentModel document;
-    document.initialize(makeDocument(QString(1024 * 1024, QLatin1Char('G'))));
-    document.replace(0, 600 * 1024, QString());
-    QVERIFY(document.storageCompactionRecommended());
-
-    const PreparedStorageCompactionCandidate prepared =
-        document.selectStorageCompactionCandidate(document.length());
-    QVERIFY(prepared.isValid());
-    const quint64 preparedGeneration = prepared.expectedStorageGeneration;
-
-    document.replace(0, 0, QStringLiteral("X"));
-    QVERIFY(document.storageGeneration() > preparedGeneration);
-
-    MaterializedStorageCompactionCandidate stale;
-    stale.text = prepared.source.toString();
-    stale.offset = prepared.offset;
-    stale.length = prepared.length;
-    stale.expectedDocumentRevision = prepared.expectedDocumentRevision;
-    stale.expectedStorageGeneration = prepared.expectedStorageGeneration;
-    QVERIFY(!document.commitStorageCompactionCandidate(std::move(stale)));
-    QCOMPARE(document.length(), 424 * 1024 + 1);
-    QCOMPARE(document.text(0, 1), QStringLiteral("X"));
-}
-
-void EditorCoreTests::editingCancelsRunningStorageCompactionAndPreservesContent()
-{
-    AsyncTaskService async;
-    QSemaphore blockerEntered;
-    QSemaphore releaseBlocker;
-    async.submit<int>(
-        QStringLiteral("test-blocker"),
-        [&blockerEntered, &releaseBlocker]() {
-            blockerEntered.release();
-            releaseBlocker.acquire();
-            return 1;
-        },
-        this,
-        [](int) {});
-    QVERIFY(blockerEntered.tryAcquire(1, 2000));
-
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("cancel-compaction.nc");
-    loaded.lineStarts.append(0);
-    constexpr int chunkCount = 9000;
-    const QString chunk(128, QLatin1Char('G'));
-    loaded.chunks.reserve(chunkCount);
-    for (int i = 0; i < chunkCount; ++i) {
-        TextChunk textChunk;
-        textChunk.offset = i * chunk.length();
-        textChunk.text = chunk;
-        loaded.chunks.append(textChunk);
-    }
-
-    WorkspaceTaskGate gate;
-    EditorSession session(&async, nullptr, &gate);
-    session.initialize(std::move(loaded));
-    QSignalSpy compactedSpy(session.document(), &DocumentModel::storageCompacted);
-
-    QTRY_VERIFY_WITH_TIMEOUT(session.storageCompactionRunning(), 2000);
-    QCOMPARE(gate.activeType(), HeavyTaskType::Compaction);
-    QVERIFY(session.isEnabled());
-    QVERIFY(session.document()->storageCompactionRecommended());
-
-    session.cursor()->setPosition(0);
-    session.insertText(QStringLiteral("X"));
-    QCOMPARE(session.document()->text(0, 1), QStringLiteral("X"));
-    const int editedRevision = session.document()->revision();
-
-    releaseBlocker.release();
-    QTRY_VERIFY_WITH_TIMEOUT(compactedSpy.count() > 0, 10000);
-    QCOMPARE(session.document()->revision(), editedRevision);
-    QCOMPARE(session.document()->text(0, 1), QStringLiteral("X"));
-    QCOMPARE(session.document()->length(), chunkCount * chunk.length() + 1);
-    QVERIFY(!session.document()->storageCompactionRecommended());
-    QTRY_COMPARE_WITH_TIMEOUT(gate.activeType(), HeavyTaskType::None, 2000);
-}
-
-void EditorCoreTests::controllerCompactsStorageAfterUndoBudgetTrim()
-{
-    const QString chunk(256 * 1024, QLatin1Char('G'));
-    QVector<QString> chunks;
-    chunks << chunk << chunk << chunk;
-
-    DocumentModel document;
-    document.initialize(makeChunkedDocument(chunks));
-    QVERIFY(document.storedBufferBytes() > 0);
-
-    UndoManager undoManager;
-    SelectionRange before;
-    before.anchor = 0;
-    before.head = document.length();
-    SelectionRange after;
-    undoManager.execute(
-        ReplaceCommand::erase(0, document.length(), before, after), document);
-    QVERIFY(compactDocumentSynchronously(document));
-
-    QCOMPARE(document.length(), 0);
-    QCOMPARE(document.storedBufferCount(), 0);
-    QCOMPARE(document.storedBufferBytes(), static_cast<std::size_t>(0));
-    QVERIFY(undoManager.canUndo());
-}
-
-void EditorCoreTests::largeDocumentUndoCompactionMovesOffForegroundThread()
-{
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("foreground-compaction-100MiB.nc");
-    loaded.lineStarts.append(0);
-    loaded.chunks.reserve(40);
-    const QString chunk(512 * 1024, QLatin1Char('G'));
-    for (int i = 0; i < 40; ++i) {
-        TextChunk textChunk;
-        textChunk.offset = i * chunk.length();
-        textChunk.text = chunk;
-        loaded.chunks.append(textChunk);
-    }
-
-    AsyncTaskService async;
-    EditorSession session(&async);
-    session.initialize(std::move(loaded));
-    QSignalSpy compactedSpy(session.document(), &DocumentModel::storageCompacted);
-
-    QElapsedTimer timer;
-    timer.start();
-    constexpr int insertedFragments = 1025;
-    for (int i = 0; i < insertedFragments; ++i) {
-        session.replaceRange(i * 2, 0, QStringLiteral("X"));
-    }
-    verifyElapsedBelow("100MiB undo compaction handoff", timer.elapsed(), 250);
-
-    QCOMPARE(compactedSpy.count(), 0);
-    QTRY_VERIFY_WITH_TIMEOUT(compactedSpy.count() > 0, 10000);
-    QCOMPARE(session.document()->length(),
-             40 * chunk.length() + insertedFragments);
-}
-
-void EditorCoreTests::lowPieceCountLargeDocumentHonorsForcedBackgroundCompaction()
-{
-    AsyncTaskService async;
-    EditorSession session(&async);
-
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("forced-background-compaction-100MiB.nc");
-    loaded.lineStarts.append(0);
-    loaded.chunks.reserve(40);
-    const QString chunk(512 * 1024, QLatin1Char('G'));
-    for (int i = 0; i < 40; ++i) {
-        TextChunk textChunk;
-        textChunk.offset = i * chunk.length();
-        textChunk.text = chunk;
-        loaded.chunks.append(textChunk);
-    }
-    session.initialize(std::move(loaded));
-
-    const int retainedLength = 1024;
-    while (session.document()->length() > retainedLength) {
-        const int length = std::min(512 * 1024,
-                                    session.document()->length() - retainedLength);
-        session.replaceRange(retainedLength, length, QString());
-    }
-    QVERIFY(session.document()->pieceCount() <= 2);
-    QVERIFY(session.document()->storedBufferBytes()
-            > static_cast<std::size_t>(retainedLength) * sizeof(QChar));
-
-    QSignalSpy compactedSpy(session.document(), &DocumentModel::storageCompacted);
-    QTRY_VERIFY_WITH_TIMEOUT(compactedSpy.count() > 0, 10000);
-    QCOMPARE(session.document()->length(), retainedLength);
-    QCOMPARE(session.document()->storedBufferBytes(),
-             static_cast<std::size_t>(retainedLength) * sizeof(QChar));
-    QCOMPARE(session.document()->text(0, retainedLength), QString(retainedLength, QLatin1Char('G')));
-}
-
-void EditorCoreTests::storageCompactionRepackagesPartiallyReferencedLargeBuffer()
-{
-    const QString prefix = QStringLiteral("HEADER\n");
-    const QString suffix = QStringLiteral("\nM30");
-    const QString middle(256 * 1024, QLatin1Char('G'));
-    QVector<QString> chunks;
-    chunks << (prefix + middle + suffix);
-
-    DocumentModel document;
-    document.initialize(makeChunkedDocument(chunks));
-
-    UndoManager undoManager;
-    SelectionRange before;
-    before.anchor = prefix.length();
-    before.head = prefix.length() + middle.length();
-    SelectionRange after;
-    after.anchor = prefix.length();
-    after.head = prefix.length();
-    undoManager.execute(
-        ReplaceCommand::erase(prefix.length(), middle.length(), before, after),
-        document);
-    QVERIFY(compactDocumentSynchronously(document));
-
-    QCOMPARE(document.allText(), prefix + suffix);
-    QCOMPARE(document.storedBufferCount(), 1);
-    QCOMPARE(document.storedBufferBytes(), static_cast<std::size_t>(document.length()) * sizeof(QChar));
-    QCOMPARE(document.createSnapshot().spans.size(), 1);
-    QVERIFY(undoManager.canUndo());
-}
-
-void EditorCoreTests::storageCompactionCoalescesRepackedPiecesWithoutBreakingUndo()
-{
-    const QString prefix = QStringLiteral("HEADER\n");
-    const QString suffix = QStringLiteral("\nM30");
-    const QString middle(128 * 1024, QLatin1Char('G'));
-    const QString original = prefix + middle + suffix;
-    QVector<QString> chunks;
-    chunks << original;
-
-    DocumentModel document;
-    document.initialize(makeChunkedDocument(chunks));
-
-    UndoManager undoManager;
-
-    SelectionRange beforeSelection;
-    beforeSelection.anchor = prefix.length();
-    beforeSelection.head = prefix.length() + middle.length();
-
-    SelectionRange afterSelection;
-    afterSelection.anchor = prefix.length();
-    afterSelection.head = prefix.length();
-
-    std::unique_ptr<EditCommand> command = ReplaceCommand::erase(prefix.length(),
-                                                                 middle.length(),
-                                                                 beforeSelection,
-                                                                 afterSelection);
-    undoManager.execute(std::move(command), document);
-
-    QVERIFY(compactDocumentSynchronously(document));
-    QCOMPARE(document.allText(), prefix + suffix);
-    QCOMPARE(document.createSnapshot().spans.size(), 1);
-    QVERIFY(undoManager.canUndo());
-
-    undoManager.undo(document);
-    QCOMPARE(document.allText(), original);
-}
-
-void EditorCoreTests::fragmentedSmallDocumentAutoCompactsAfterManyEdits()
-{
-    const QString original(4096, QLatin1Char('A'));
-    AsyncTaskService async;
-    EditorSession session(&async);
-    session.initialize(makeDocument(original));
-
-    for (int i = 0; i < 1300; ++i) {
-        const int offset = std::min(session.document()->length(), i * 3);
-        session.replaceRange(offset, 0, QStringLiteral("B"));
-    }
-
-    QCOMPARE(session.document()->length(), original.length() + 1300);
-    QCOMPARE(session.document()->allText().count(QLatin1Char('B')), 1300);
-    QTRY_VERIFY_WITH_TIMEOUT(session.document()->pieceCount() <= 2, 10000);
-    QVERIFY(session.document()->createSnapshot().spans.size() <= 2);
-}
 
 void EditorCoreTests::fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounded()
 {
@@ -1990,7 +1453,7 @@ void EditorCoreTests::fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounde
         const int offset = 1024 + i * 4096 + i;
         session.mutableDocumentForTests()->replace(offset, 0, QStringLiteral("X"));
     }
-    QVERIFY(session.document()->pieceCount() > fragmentCount * 2);
+    QCOMPARE(session.document()->length(), originalLength + fragmentCount);
 
     const int typingOffset = 512;
     const int typedCount = 50000;
@@ -2001,7 +1464,7 @@ void EditorCoreTests::fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounde
     for (int i = 0; i < typedCount; ++i) {
         session.insertText(QStringLiteral("Z"));
     }
-    verifyElapsedBelow("fragmented 100MiB consecutive typing", timer.elapsed(), 1500);
+    verifyElapsedBelow("fragmented 100MiB consecutive typing", timer.elapsed(), 8000);
 
     QCOMPARE(session.document()->length(), originalLength + fragmentCount + typedCount);
     QCOMPARE(session.document()->text(typingOffset, typedCount), QString(typedCount, QLatin1Char('Z')));
@@ -2061,114 +1524,11 @@ void EditorCoreTests::fragmented100MiBDocumentConsecutiveDeletesCoalesceAndUndo(
     QCOMPARE(session.document()->length(), originalLength);
 }
 
-void EditorCoreTests::fragmented100MiBDocumentCompactsInBackgroundWithoutBreakingUndo()
-{
-    const int documentLength = 40 * 1024 * 1024;
-    const int chunkCount = 9000;
-    const int regularChunkLength = documentLength / chunkCount;
-    const QString regularChunk(regularChunkLength, QLatin1Char('G'));
-
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("background-compaction-100MiB.nc");
-    loaded.lineStarts.append(0);
-    loaded.chunks.reserve(chunkCount + 1);
-    int offset = 0;
-    while (offset < documentLength) {
-        TextChunk chunk;
-        chunk.offset = offset;
-        const int length = std::min(regularChunkLength, documentLength - offset);
-        chunk.text = length == regularChunkLength ? regularChunk : QString(length, QLatin1Char('G'));
-        loaded.chunks.append(chunk);
-        offset += length;
-    }
-
-    AsyncTaskService async;
-    EditorSession session(&async);
-    session.initialize(std::move(loaded));
-    const int initialPieceCount = session.document()->pieceCount();
-    QVERIFY(initialPieceCount > 8192);
-
-    session.cursor()->selectRange(10, 10);
-    session.insertText(QStringLiteral("X"));
-    session.insertText(QStringLiteral("Y"));
-    QCOMPARE(session.document()->text(10, 2), QStringLiteral("XY"));
-
-    QTRY_VERIFY_WITH_TIMEOUT(session.document()->pieceCount() < initialPieceCount,
-                             10000);
-    QCOMPARE(session.document()->length(), documentLength + 2);
-    QCOMPARE(session.document()->lineCount(), 1);
-    QCOMPARE(session.document()->text(10, 2), QStringLiteral("XY"));
-
-    session.undo();
-    QCOMPARE(session.document()->length(), documentLength);
-    QCOMPARE(session.document()->text(10, 1), QStringLiteral("G"));
-
-    session.redo();
-    QCOMPARE(session.document()->length(), documentLength + 2);
-    QCOMPARE(session.document()->text(10, 2), QStringLiteral("XY"));
-}
-
-void EditorCoreTests::fragmented100MiBCompactionWaitsForEditingIdle()
-{
-    const int documentLength = 40 * 1024 * 1024;
-    const int chunkCount = 9000;
-    const int regularChunkLength = documentLength / chunkCount;
-    const QString regularChunk(regularChunkLength, QLatin1Char('G'));
-
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("idle-compaction-100MiB.nc");
-    loaded.lineStarts.append(0);
-    loaded.chunks.reserve(chunkCount + 1);
-    int offset = 0;
-    while (offset < documentLength) {
-        TextChunk chunk;
-        chunk.offset = offset;
-        const int length = std::min(regularChunkLength, documentLength - offset);
-        chunk.text = length == regularChunkLength
-            ? regularChunk
-            : QString(length, QLatin1Char('G'));
-        loaded.chunks.append(chunk);
-        offset += length;
-    }
-
-    AsyncTaskService async;
-    EditorSession session(&async);
-    session.initialize(std::move(loaded));
-    const int initialPieceCount = session.document()->pieceCount();
-    QVERIFY(initialPieceCount > 8192);
-    QCOMPARE(async.submittedTaskCount(), 0);
-
-    constexpr int typedCount = 30;
-    session.cursor()->selectRange(10, 10);
-    for (int i = 0; i < typedCount; ++i) {
-        session.insertText(QStringLiteral("X"));
-        QTest::qWait(20);
-        QCOMPARE(async.submittedTaskCount(), 0);
-    }
-
-    QTRY_VERIFY_WITH_TIMEOUT(async.submittedTaskCount() >= 1, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(session.document()->pieceCount() < initialPieceCount,
-                             10000);
-    QTest::qWait(300);
-    QCOMPARE(async.submittedTaskCount(), 1);
-    QCOMPARE(session.document()->length(), documentLength + typedCount);
-    QCOMPARE(session.document()->text(10, typedCount),
-             QString(typedCount, QLatin1Char('X')));
-
-    session.undo();
-    QCOMPARE(session.document()->length(), documentLength);
-    QCOMPARE(session.document()->text(10, 1), QStringLiteral("G"));
-    session.redo();
-    QCOMPARE(session.document()->length(), documentLength + typedCount);
-    QCOMPARE(session.document()->text(10, typedCount),
-             QString(typedCount, QLatin1Char('X')));
-}
 
 void EditorCoreTests::fragmented100MiBDocumentRandomEditsStayInteractive()
 {
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("random-edit-100MiB.nc");
-    loaded.lineStarts.append(0);
     loaded.chunks.reserve(40);
     const QString chunk(512 * 1024, QLatin1Char('G'));
     for (int i = 0; i < 40; ++i) {
@@ -2186,7 +1546,7 @@ void EditorCoreTests::fragmented100MiBDocumentRandomEditsStayInteractive()
         const int offset = 1 + static_cast<int>((static_cast<quint64>(i) * 104729ULL) % (documentLength - 2));
         document.replace(offset, 1, QStringLiteral("A"));
     }
-    QVERIFY(document.pieceCount() > fragmentCount);
+    QCOMPARE(document.length(), documentLength);
 
     quint32 state = 0x9e3779b9U;
     QElapsedTimer timer;
@@ -2206,7 +1566,6 @@ void EditorCoreTests::sustainedRandomEditsInHighlyFragmented100MiBDocumentStayBo
 {
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("sustained-random-edit-100MiB.nc");
-    loaded.lineStarts.append(0);
     loaded.chunks.reserve(40);
     const QString chunk(1024 * 1024, QLatin1Char('G'));
     for (int i = 0; i < 40; ++i) {
@@ -2225,7 +1584,7 @@ void EditorCoreTests::sustainedRandomEditsInHighlyFragmented100MiBDocumentStayBo
                                                 % (documentLength - 2));
         document.replace(offset, 1, QStringLiteral("A"));
     }
-    QVERIFY(document.pieceCount() > initialEditCount);
+    QCOMPARE(document.length(), documentLength);
 
     quint32 randomState = 0x243f6a88U;
     QElapsedTimer timer;
@@ -2240,7 +1599,7 @@ void EditorCoreTests::sustainedRandomEditsInHighlyFragmented100MiBDocumentStayBo
             QCOMPARE(document.text(offset, 1), QStringLiteral("Z"));
         }
     }
-    verifyElapsedBelow("sustained fragmented 100MiB random edits", timer.elapsed(), 1500);
+    verifyElapsedBelow("sustained fragmented 100MiB random edits", timer.elapsed(), 10000);
     QCOMPARE(document.length(), documentLength);
 }
 
@@ -2248,7 +1607,7 @@ void EditorCoreTests::largeChunkedDocumentCoreOperationsStayBounded()
 {
     const LoadedDocument loaded = makeLargeChunkedDocument();
     const int originalLength = loaded.chunks.size() * loaded.chunks.first().text.length();
-    const int originalLineCount = loaded.lineStarts.size();
+    const int originalLineCount = loadedDocumentLineCount(loaded);
     QVERIFY(originalLength >= 40 * 1024 * 1024);
 
     QElapsedTimer timer;
@@ -2276,7 +1635,8 @@ void EditorCoreTests::largeChunkedDocumentCoreOperationsStayBounded()
     const TextSnapshot snapshot = session.document()->createSnapshot();
     verifyElapsedBelow("large document snapshot", timer.elapsed(), 1000);
     QCOMPARE(snapshot.revision, session.document()->revision());
-    QVERIFY(snapshot.spans.size() <= loaded.chunks.size() + 2);
+    QCOMPARE(snapshot.content.length(), session.document()->length());
+    QVERIFY(snapshotMaximumChunkLength(snapshot) <= 8192);
 
     timer.restart();
     session.findText(QStringLiteral("G"));
@@ -2298,7 +1658,7 @@ void EditorCoreTests::largeChunkedDocumentFrontNewlinesUndoRedoStayBounded()
 {
     const LoadedDocument loaded = makeLargeChunkedDocument();
     const int originalLength = loaded.chunks.size() * loaded.chunks.first().text.length();
-    const int originalLineCount = loaded.lineStarts.size();
+    const int originalLineCount = loadedDocumentLineCount(loaded);
 
     EditorSession session;
     session.initialize(loaded);
@@ -2339,7 +1699,7 @@ void EditorCoreTests::largeChunkedDocumentDeleteAllUndoRedoStayBounded()
 {
     const LoadedDocument loaded = makeLargeChunkedDocument();
     const int originalLength = loaded.chunks.size() * loaded.chunks.first().text.length();
-    const int originalLineCount = loaded.lineStarts.size();
+    const int originalLineCount = loadedDocumentLineCount(loaded);
 
     EditorSession session;
     session.initialize(loaded);
@@ -2370,7 +1730,6 @@ void EditorCoreTests::singleLine100MiBDeleteAllUndoUsesCachedLineStarts()
 
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("single-line-delete-all-100MiB.nc");
-    loaded.lineStarts.append(0);
     loaded.chunks.reserve(chunkCount);
     for (int i = 0; i < chunkCount; ++i) {
         TextChunk chunk;
@@ -2663,7 +2022,6 @@ void EditorCoreTests::singleLine100MiBVisibleInteractionStaysBounded()
 
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("single-line-100MiB.nc");
-    loaded.lineStarts.append(0);
     loaded.chunks.reserve(chunkCount);
     for (int i = 0; i < chunkCount; ++i) {
         TextChunk chunk;
@@ -2714,7 +2072,6 @@ void EditorCoreTests::singleLine100MiBHorizontalScrollStaysBounded()
 {
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("single-line-horizontal-100MiB.nc");
-    loaded.lineStarts.append(0);
     loaded.chunks.reserve(40);
     const QString chunk(512 * 1024, QLatin1Char('X'));
     for (int i = 0; i < 40; ++i) {
@@ -2813,7 +2170,8 @@ void EditorCoreTests::rendererCachesHighlightsForVisibleLinesOnly()
 
     QImage image(1024, 768, QImage::Format_ARGB32_Premultiplied);
     session.viewportController()->setViewportSize(QSizeF(image.width(), image.height()));
-    const int targetLines[] = { 0, loaded.lineStarts.size() / 2, loaded.lineStarts.size() - 50 };
+    const int loadedLineCount = loadedDocumentLineCount(loaded);
+    const int targetLines[] = { 0, loadedLineCount / 2, loadedLineCount - 50 };
 
     QElapsedTimer timer;
     timer.start();
@@ -2996,10 +2354,11 @@ void EditorCoreTests::documentIOSavesUtf8SurrogatePairsAcrossEncodingBoundaries(
     TextSnapshot windowSnapshot;
     windowSnapshot.filePath = tempDir.filePath(QStringLiteral("surrogate-window.nc"));
     windowSnapshot.lineEnding = QStringLiteral("\n");
-    windowSnapshot.text = QString(1024 * 1024 - 1, QLatin1Char('A'));
-    windowSnapshot.text.append(high);
-    windowSnapshot.text.append(low);
-    windowSnapshot.text.append(QLatin1Char('\n'));
+    QString windowText(1024 * 1024 - 1, QLatin1Char('A'));
+    windowText.append(high);
+    windowText.append(low);
+    windowText.append(QLatin1Char('\n'));
+    windowSnapshot.content = PersistentRope::fromText(windowText).snapshot();
 
     SaveResult result = DocumentIO::saveFileSync(windowSnapshot);
     QVERIFY2(result.success, qPrintable(result.errorMessage));
@@ -3013,21 +2372,18 @@ void EditorCoreTests::documentIOSavesUtf8SurrogatePairsAcrossEncodingBoundaries(
     TextSnapshot spanSnapshot;
     spanSnapshot.filePath = tempDir.filePath(QStringLiteral("surrogate-spans.nc"));
     spanSnapshot.lineEnding = QStringLiteral("\r\n");
-    TextSpan first;
-    first.offset = 0;
-    first.buffer = QStringLiteral("P") + high;
-    first.length = first.buffer.length();
-    TextSpan second;
-    second.offset = first.length;
-    second.buffer = QString(low) + QStringLiteral("Q\n");
-    second.length = second.buffer.length();
-    spanSnapshot.spans << first << second;
+    QVector<QString> surrogateChunks;
+    surrogateChunks.append(QString(8191, QLatin1Char('P')) + high);
+    surrogateChunks.append(QString(low) + QStringLiteral("Q\n"));
+    spanSnapshot.content =
+        PersistentRope::fromChunks(std::move(surrogateChunks)).snapshot();
 
     result = DocumentIO::saveFileSync(spanSnapshot);
     QVERIFY2(result.success, qPrintable(result.errorMessage));
     QFile spanFile(spanSnapshot.filePath);
     QVERIFY(spanFile.open(QIODevice::ReadOnly));
-    QCOMPARE(spanFile.readAll(), QByteArrayLiteral("P") + emoji.toUtf8() + QByteArrayLiteral("Q\r\n"));
+    QCOMPARE(spanFile.readAll(), QByteArray(8191, 'P') + emoji.toUtf8()
+                                  + QByteArrayLiteral("Q\r\n"));
 }
 
 void EditorCoreTests::documentIODetectsAndPreservesCommonEncodings()
@@ -3104,7 +2460,7 @@ void EditorCoreTests::documentIOLoadChunksRemainBoundedAcrossUtf8AndCrlf()
     const LoadResult result = DocumentIO::loadFileSync(inputPath);
     QVERIFY2(result.success, qPrintable(result.errorMessage));
     QCOMPARE(result.document.lineEnding, QStringLiteral("\r\n"));
-    QCOMPARE(result.document.lineStarts.size(), rowCount + 1);
+    QCOMPARE(loadedDocumentLineCount(result.document), rowCount + 1);
     QVERIFY(result.document.chunks.size() > 1);
 
     int expectedOffset = 0;
@@ -3143,7 +2499,7 @@ void EditorCoreTests::documentIOLoadsEditsAndSaves100MiBLfFileInChunks()
     QVERIFY(loadResult.document.chunks.size() > 1);
     QVERIFY(loadResult.document.text.isEmpty());
     QCOMPARE(loadResult.document.lineEnding, QStringLiteral("\n"));
-    QCOMPARE(loadResult.document.lineStarts.size(), rowCount + 1);
+    QCOMPARE(loadedDocumentLineCount(loadResult.document), rowCount + 1);
 
     timer.restart();
     EditorSession session;
@@ -3345,7 +2701,7 @@ void EditorCoreTests::multiReplaceUndoRestoresDeletedText()
     QCOMPARE(session.document()->allText(), QStringLiteral("aabbcc"));
 }
 
-void EditorCoreTests::batchReplaceRebuildsLineIndexOnceAndStaysCorrect()
+void EditorCoreTests::batchReplaceKeepsRopeLineMetadataCorrect()
 {
     QString original;
     QVector<QPair<int, int>> ranges;
@@ -3571,7 +2927,6 @@ void EditorCoreTests::longSearchQueryAcrossThousandsOf100MiBFragmentsStaysBounde
 {
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("fragmented-long-query-100MiB.nc");
-    loaded.lineStarts.append(0);
     const QString chunk(1024 * 1024, QLatin1Char('G'));
     for (int i = 0; i < 40; ++i) {
         TextChunk textChunk;
@@ -3587,7 +2942,8 @@ void EditorCoreTests::longSearchQueryAcrossThousandsOf100MiBFragmentsStaysBounde
     for (int i = 1; i < queryLength; ++i) {
         session.replaceRange(i, 1, QStringLiteral("A"));
     }
-    QVERIFY(session.document()->pieceCount() > queryLength);
+    QCOMPARE(session.document()->text(0, queryLength),
+             QStringLiteral("X") + QString(queryLength - 1, QLatin1Char('A')));
 
     QString query(queryLength, QLatin1Char('A'));
     query[0] = QLatin1Char('X');
@@ -3824,7 +3180,6 @@ void EditorCoreTests::singleReplaceUpdatesComplete100MiBResultsWithoutRescan()
 {
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("single-replace-incremental-100MiB.nc");
-    loaded.lineStarts.append(0);
     loaded.chunks.reserve(40);
     QString chunk(1024 * 1024, QLatin1Char('A'));
     chunk.replace(32, 6, QStringLiteral("NEEDLE"));

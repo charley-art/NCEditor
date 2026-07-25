@@ -8,8 +8,7 @@ enum class HeavyTaskType {
     None,
     Load,
     Save,
-    Search,
-    Compaction
+    Search
 };
 
 class HeavyTaskToken {

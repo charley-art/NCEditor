@@ -189,8 +189,6 @@ QString EditorWorkspace::statusMessage() const
     switch (m_taskGate.activeType()) {
     case HeavyTaskType::Search:
         return QStringLiteral("Searching...");
-    case HeavyTaskType::Compaction:
-        return QStringLiteral("Optimizing document storage...");
     default:
         return m_transientStatusMessage;
     }
@@ -628,8 +626,7 @@ void EditorWorkspace::emitRowChanged(int row, const QVector<int>& roles)
 void EditorWorkspace::updateSessionEnabled()
 {
     const bool documentInteractionEnabled = !m_shuttingDown
-        && (!m_taskGate.isBusy()
-            || m_taskGate.activeType() == HeavyTaskType::Compaction);
+        && !m_taskGate.isBusy();
     for (int i = 0; i < static_cast<int>(m_sessions.size()); ++i) {
         m_sessions[i]->setEnabled(i == m_activeIndex
                                   && documentInteractionEnabled);
