@@ -1,9 +1,0 @@
-********* Start testing of EditorCoreTests *********
-Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)
-PASS   : EditorCoreTests::initTestCase()
-FAIL!  : EditorCoreTests::singleReplaceUpdatesComplete100MiBResultsWithoutRescan() 'elapsedMs < thresholdMs' returned FALSE. (100MiB incremental single replace took 130 ms, threshold 100 ms)
-..\tests\tst_editorcore.cpp(201) : failure location
-PASS   : EditorCoreTests::singleReplaceFallsBackWhenBoundaryCreatesMatch()
-PASS   : EditorCoreTests::cleanupTestCase()
-Totals: 3 passed, 1 failed, 0 skipped, 0 blacklisted, 265ms
-********* Finished testing of EditorCoreTests *********

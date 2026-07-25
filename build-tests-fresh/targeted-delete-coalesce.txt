@@ -1,8 +1,0 @@
-********* Start testing of EditorCoreTests *********
-Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)
-PASS   : EditorCoreTests::initTestCase()
-PASS   : EditorCoreTests::fragmented100MiBDocumentConsecutiveDeletesCoalesceAndUndo()
-PASS   : EditorCoreTests::consecutiveTypingCoalescesIntoSingleAddSpan()
-PASS   : EditorCoreTests::cleanupTestCase()
-Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 158ms
-********* Finished testing of EditorCoreTests *********

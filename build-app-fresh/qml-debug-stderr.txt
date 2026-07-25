@@ -1,2 +1,0 @@
-QQmlApplicationEngine failed to load component
-qrc:/qml/Main.qml:64:9: Cannot assign to non-existent property "footer"

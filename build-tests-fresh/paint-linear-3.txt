@@ -1,8 +1,0 @@
-********* Start testing of EditorCoreTests *********
-Config: Using QtTest library 5.15.1, Qt 5.15.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 8.1.0)
-PASS   : EditorCoreTests::initTestCase()
-FAIL!  : EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly() 'elapsedMs < thresholdMs' returned FALSE. (large document visible paint took 273 ms, threshold 250 ms)
-..\tests\tst_editorcore.cpp(190) : failure location
-PASS   : EditorCoreTests::cleanupTestCase()
-Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 417ms
-********* Finished testing of EditorCoreTests *********

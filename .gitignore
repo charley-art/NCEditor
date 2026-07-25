@@ -1,0 +1,41 @@
+# Build directories
+/build*/
+/debug/
+/release/
+
+# qmake
+/.qmake.stash
+/Makefile
+/Makefile.*
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.dll
+
+# CMake
+/CMakeFiles/
+/*_autogen/
+/CMakeCache.txt
+/cmake_install.cmake
+/compile_commands.json
+
+# Qt Creator
+/.qtcreator/
+*.pro.user
+*.pro.user.*
+
+# Debug symbols
+*.pdb
+*.ilk
+
+# Runtime and test output
+*.log
+*-stdout.txt
+*-stderr.txt
+test-results*.txt
+
+# Operating-system files
+Thumbs.db
+.DS_Store

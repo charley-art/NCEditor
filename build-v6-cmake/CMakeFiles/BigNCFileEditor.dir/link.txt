@@ -1,3 +1,0 @@
-C:\Qt\Tools\CMake_64\bin\cmake.exe -E rm -f CMakeFiles\BigNCFileEditor.dir/objects.a
-C:\Qt\Tools\mingw810_64\bin\ar.exe qc CMakeFiles\BigNCFileEditor.dir/objects.a @CMakeFiles\BigNCFileEditor.dir\objects1.rsp
-C:\Qt\Tools\mingw810_64\bin\c++.exe -O3 -DNDEBUG -Wl,--whole-archive CMakeFiles\BigNCFileEditor.dir/objects.a -Wl,--no-whole-archive -o BigNCFileEditor.exe -Wl,--out-implib,libBigNCFileEditor.dll.a -Wl,--major-image-version,0,--minor-image-version,0 @CMakeFiles\BigNCFileEditor.dir\linkLibs.rsp
