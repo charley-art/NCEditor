@@ -23,6 +23,7 @@ struct SearchRequest {
     QString query;
     int requestId = 0;
     int maximumStoredMatches = 1000;
+    int preferredOffset = 0;
     int startOffset = 0;
     int endOffset = -1;
 };
@@ -32,7 +33,11 @@ struct SearchResult {
     QVector<SearchMatch> matches;
     int revision = -1;
     int requestId = 0;
-    bool truncated = false;
+    int totalMatchCount = -1;
+    int cacheFirstOrdinal = 0;
+    int selectedOrdinal = -1;
+    SearchMatch selectedMatch;
+    bool wrapped = false;
     bool canceled = false;
 };
 
@@ -42,6 +47,12 @@ public:
         const SearchRequest& request,
         const std::shared_ptr<std::atomic_bool>& cancelFlag = {});
     static SearchResult findOne(
+        const SearchRequest& request,
+        SearchDirection direction,
+        int anchorOffset,
+        bool wrap,
+        const std::shared_ptr<std::atomic_bool>& cancelFlag = {});
+    static SearchResult findWindow(
         const SearchRequest& request,
         SearchDirection direction,
         int anchorOffset,

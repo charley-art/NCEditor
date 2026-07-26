@@ -1,33 +1,79 @@
 #include "rendering/RenderFrame.h"
 
+#include <QGlyphRun>
 #include <QTextLayout>
-#include <QTextOption>
 
 #include <algorithm>
-#include <limits>
 
 namespace {
 
-std::shared_ptr<QTextLayout> prepareDetachedTextLayout(
-    const QString& text,
-    const QFont& font)
+void appendGlyphSegment(
+    QVector<RenderGlyphRun>* target,
+    const QTextLine& line,
+    int start,
+    int length,
+    const QColor& color)
 {
-    if (text.isEmpty()) {
-        return std::shared_ptr<QTextLayout>();
+    if (!target || !line.isValid() || length <= 0) {
+        return;
     }
-    std::shared_ptr<QTextLayout> layout(
-        new QTextLayout(text, font));
-    QTextOption option;
-    option.setWrapMode(QTextOption::NoWrap);
-    layout->setTextOption(option);
-    layout->beginLayout();
-    QTextLine line = layout->createLine();
-    if (line.isValid()) {
-        line.setLineWidth(
-            std::numeric_limits<qreal>::max() / 4.0);
+
+    const QList<QGlyphRun> glyphs =
+        line.glyphRuns(start, length);
+    for (const QGlyphRun& glyphRun : glyphs) {
+        RenderGlyphRun prepared;
+        prepared.glyphs = glyphRun;
+        prepared.color = color;
+        target->append(prepared);
     }
-    layout->endLayout();
-    return layout;
+}
+
+QVector<RenderGlyphRun> prepareGlyphRuns(
+    const std::shared_ptr<QTextLayout>& layout,
+    const QVector<RenderFormatRange>& formats,
+    const QColor& defaultColor)
+{
+    QVector<RenderGlyphRun> result;
+    if (!layout || layout->text().isEmpty()) {
+        return result;
+    }
+
+    const QTextLine line = layout->lineAt(0);
+    if (!line.isValid()) {
+        return result;
+    }
+
+    int textOffset = 0;
+    for (const RenderFormatRange& format : formats) {
+        const int start = std::max(
+            textOffset,
+            std::min(format.start, layout->text().length()));
+        const int end = std::max(
+            start,
+            std::min(
+                format.start + format.length,
+                layout->text().length()));
+        appendGlyphSegment(
+            &result,
+            line,
+            textOffset,
+            start - textOffset,
+            defaultColor);
+        appendGlyphSegment(
+            &result,
+            line,
+            start,
+            end - start,
+            format.color);
+        textOffset = end;
+    }
+    appendGlyphSegment(
+        &result,
+        line,
+        textOffset,
+        layout->text().length() - textOffset,
+        defaultColor);
+    return result;
 }
 
 QColor colorForDecoration(
@@ -99,8 +145,6 @@ RenderFrame composeRenderFrame(
         } else {
             line.text = prepared.text;
             line.textPosition = prepared.fullTextPosition;
-            line.textLayout = prepareDetachedTextLayout(
-                line.text, layout.font);
         }
 
         const int textStart = prepared.lineStartOffset
@@ -134,6 +178,12 @@ RenderFrame composeRenderFrame(
                const RenderFormatRange& right) {
                 return left.start < right.start;
             });
+        if (!line.ascii) {
+            line.glyphRuns = prepareGlyphRuns(
+                prepared.textLayout,
+                line.formats,
+                frame.theme.text);
+        }
         frame.lines.append(std::move(line));
     }
 
@@ -161,11 +211,12 @@ RenderFrame composeRenderFrame(
         const QRectF base = layout.cursorRect(state.cursorOffset);
         frame.preedit.text = layout.preedit.text;
         frame.preedit.ascii = layout.preedit.ascii;
-        frame.preedit.textLayout =
-            layout.preedit.ascii
-                ? std::shared_ptr<QTextLayout>()
-                : prepareDetachedTextLayout(
-                      layout.preedit.text, layout.font);
+        if (!layout.preedit.ascii) {
+            frame.preedit.glyphRuns = prepareGlyphRuns(
+                layout.preedit.textLayout,
+                QVector<RenderFormatRange>(),
+                frame.theme.text);
+        }
         frame.preedit.rect = QRectF(
             base.x(),
             base.y() - 2.0,

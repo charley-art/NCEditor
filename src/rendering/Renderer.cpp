@@ -3,39 +3,20 @@
 
 #include <QFontMetricsF>
 #include <QPainter>
-#include <QTextLayout>
 
 #include <algorithm>
 
 namespace {
 
-QVector<QTextLayout::FormatRange> textFormats(
-    const QVector<RenderFormatRange>& formats)
+void drawGlyphRuns(
+    QPainter& painter,
+    const QVector<RenderGlyphRun>& glyphRuns,
+    const QPointF& position)
 {
-    QVector<QTextLayout::FormatRange> result;
-    result.reserve(formats.size());
-    for (const RenderFormatRange& source : formats) {
-        if (source.length <= 0) {
-            continue;
-        }
-        QTextLayout::FormatRange format;
-        format.start = source.start;
-        format.length = source.length;
-        format.format.setForeground(source.color);
-        result.append(format);
+    for (const RenderGlyphRun& run : glyphRuns) {
+        painter.setPen(run.color);
+        painter.drawGlyphRun(position, run.glyphs);
     }
-    return result;
-}
-
-void drawPreparedLayout(QPainter& painter,
-                    const std::shared_ptr<QTextLayout>& layout,
-                    const QPointF& position,
-                    const QVector<RenderFormatRange>& formats)
-{
-    if (!layout || layout->text().isEmpty()) {
-        return;
-    }
-    layout->draw(&painter, position, textFormats(formats));
 }
 
 void drawAsciiLine(QPainter& painter,
@@ -147,11 +128,10 @@ void paintTextLines(QPainter& painter, const RenderFrame& frame)
                 frame,
                 line.textPosition.y() + metrics.ascent());
         } else {
-            drawPreparedLayout(
+            drawGlyphRuns(
                 painter,
-                line.textLayout,
-                line.layoutPosition,
-                line.formats);
+                line.glyphRuns,
+                line.layoutPosition);
         }
     }
     painter.restore();
@@ -178,14 +158,13 @@ void paintOverlays(QPainter& painter, const RenderFrame& frame)
                     + metrics.ascent()),
             frame.preedit.text);
     } else {
-        drawPreparedLayout(
+        drawGlyphRuns(
             painter,
-            frame.preedit.textLayout,
+            frame.preedit.glyphRuns,
             QPointF(
                 frame.preedit.rect.x(),
                 frame.preedit.rect.y()
-                    + (frame.lineHeight - metrics.height()) / 2.0),
-            QVector<RenderFormatRange>());
+                    + (frame.lineHeight - metrics.height()) / 2.0));
     }
     painter.setPen(frame.theme.preeditUnderline);
     painter.drawLine(

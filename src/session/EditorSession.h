@@ -196,8 +196,8 @@ private:
 
     enum class SearchOperation {
         Collect,
-        FindForward,
-        FindBackward
+        WindowForward,
+        WindowBackward
     };
 
     void startSearch(const QString& query,
@@ -254,7 +254,7 @@ private:
     int m_visibleSearchStart = -1;
     int m_visibleSearchEnd = -1;
     int m_refreshPreferredOffset = 0;
-    int m_runningSearchPreferredOffset = 0;
+    int m_runningSearchSourceOrdinal = -1;
     int m_nextSearchRequestId = 0;
     int m_searchTaskId = -1;
     int m_preeditCursor = 0;

@@ -575,8 +575,14 @@ void EditorSession::setEnabled(bool enabled)
     emit interactionEnabledChanged();
 }
 bool EditorSession::isLoading() const { return m_searchState->isSearching(); }
-int EditorSession::searchResultCount() const { return m_searchState->count(); }
-int EditorSession::currentSearchIndex() const { return m_searchState->currentIndex(); }
+int EditorSession::searchResultCount() const
+{
+    return m_searchState->totalMatchCount();
+}
+int EditorSession::currentSearchIndex() const
+{
+    return m_searchState->currentOrdinal();
+}
 
 QString EditorSession::searchSummary() const
 {
@@ -584,16 +590,15 @@ QString EditorSession::searchSummary() const
         return QStringLiteral("查询过长（上限 %1 个字符）")
             .arg(EditorLimits::MaximumSearchQueryLength);
     }
-    if (m_searchState->count() <= 0) {
+    if (m_searchState->totalMatchCount() <= 0) {
         return m_searchState->isSearching() ? QStringLiteral("搜索中...")
                                             : QStringLiteral("0/0");
     }
-    const QString total = m_searchState->isTruncated()
-        ? QStringLiteral("%1+").arg(m_searchState->count())
-        : QString::number(m_searchState->count());
-    const QString current = m_searchState->currentIndex() >= 0
-        ? QString::number(m_searchState->currentIndex() + 1)
-        : QStringLiteral("?");
+    const QString total =
+        QString::number(m_searchState->totalMatchCount());
+    const QString current =
+        QString::number(std::max(
+            0, m_searchState->currentOrdinal() + 1));
     return QStringLiteral("%1/%2")
         .arg(current)
         .arg(total);
@@ -606,11 +611,11 @@ int EditorSession::maximumSearchQueryLength() const
 
 bool EditorSession::replaceAllAllowed() const
 {
-    const int count = m_searchState->count();
+    const int count = m_searchState->totalMatchCount();
     return !m_searchState->isSearching()
         && count > 0
         && count <= MaxReplaceAllMatches
-        && !m_searchState->isTruncated()
+        && m_searchState->hasCompleteMatchSet()
         && m_searchState->revision() == m_document->revision();
 }
 
@@ -618,14 +623,15 @@ int EditorSession::replaceAllLimit() const { return MaxReplaceAllMatches; }
 
 QString EditorSession::replaceAllStatus() const
 {
-    const int count = m_searchState->count();
+    const int count = m_searchState->totalMatchCount();
     if (m_searchState->isSearching()) {
         return QStringLiteral("正在查找，请稍候。");
     }
     if (count <= 0) {
         return {};
     }
-    if (count > MaxReplaceAllMatches || m_searchState->isTruncated()) {
+    if (count > MaxReplaceAllMatches
+        || !m_searchState->hasCompleteMatchSet()) {
         return QStringLiteral("匹配数量超过上限 %1，请使用单个替换。")
             .arg(MaxReplaceAllMatches);
     }
@@ -779,14 +785,13 @@ void EditorSession::findNext()
     if (m_searchState->isSearching()) {
         return;
     }
-    const bool wrapCached = !m_searchState->isTruncated();
-    if (m_searchState->nextCached(wrapCached)) {
+    if (m_searchState->nextInWindow(true)) {
         selectSearchMatch();
         emit searchChanged();
         emit repaintRequested();
         return;
     }
-    if (m_searchState->isTruncated()) {
+    if (m_searchState->totalMatchCount() > 0) {
         startDirectionalSearch(SearchDirection::Forward);
     }
 }
@@ -799,14 +804,13 @@ void EditorSession::findPrevious()
     if (m_searchState->isSearching()) {
         return;
     }
-    const bool wrapCached = !m_searchState->isTruncated();
-    if (m_searchState->previousCached(wrapCached)) {
+    if (m_searchState->previousInWindow(true)) {
         selectSearchMatch();
         emit searchChanged();
         emit repaintRequested();
         return;
     }
-    if (m_searchState->isTruncated()) {
+    if (m_searchState->totalMatchCount() > 0) {
         startDirectionalSearch(SearchDirection::Backward);
     }
 }
@@ -1035,8 +1039,8 @@ void EditorSession::startDirectionalSearch(SearchDirection direction)
     m_searchState->beginNavigation(requestId);
     const SearchOperation operation =
         direction == SearchDirection::Forward
-            ? SearchOperation::FindForward
-            : SearchOperation::FindBackward;
+            ? SearchOperation::WindowForward
+            : SearchOperation::WindowBackward;
     const SearchMatch current = m_searchState->currentMatch();
     const int anchorOffset = m_searchState->hasCurrentMatch()
         ? (direction == SearchDirection::Forward
@@ -1096,11 +1100,13 @@ void EditorSession::launchSearch(const QString& query,
     request.query = query;
     request.requestId = requestId;
     request.maximumStoredMatches = MaxReplaceAllMatches;
+    request.preferredOffset = preferredOffset;
     request.startOffset = 0;
     request.endOffset = -1;
     m_searchTaskRunning = true;
     m_runningSearchOperation = operation;
-    m_runningSearchPreferredOffset = preferredOffset;
+    m_runningSearchSourceOrdinal =
+        m_searchState->currentOrdinal();
     m_runningSearchSelectMatch = selectMatch;
     m_searchCancelFlag = std::make_shared<std::atomic_bool>(false);
     const auto cancelFlag = m_searchCancelFlag;
@@ -1111,10 +1117,10 @@ void EditorSession::launchSearch(const QString& query,
             result = SearchEngine::findAll(request, cancelFlag);
         } else {
             const SearchDirection direction =
-                operation == SearchOperation::FindForward
+                operation == SearchOperation::WindowForward
                     ? SearchDirection::Forward
                     : SearchDirection::Backward;
-            result = SearchEngine::findOne(
+            result = SearchEngine::findWindow(
                 request, direction, anchorOffset, true, cancelFlag);
         }
         handleSearchResult(result);
@@ -1128,10 +1134,10 @@ void EditorSession::launchSearch(const QString& query,
                 return SearchEngine::findAll(request, cancelFlag);
             }
             const SearchDirection direction =
-                operation == SearchOperation::FindForward
+                operation == SearchOperation::WindowForward
                     ? SearchDirection::Forward
                     : SearchDirection::Backward;
-            return SearchEngine::findOne(
+            return SearchEngine::findWindow(
                 request, direction, anchorOffset, true, cancelFlag);
         },
         this,
@@ -1154,7 +1160,7 @@ void EditorSession::launchSearch(const QString& query,
 void EditorSession::handleSearchResult(const SearchResult& result)
 {
     const SearchOperation completedOperation = m_runningSearchOperation;
-    const int preferredOffset = m_runningSearchPreferredOffset;
+    const int sourceOrdinal = m_runningSearchSourceOrdinal;
     const bool selectMatch = m_runningSearchSelectMatch;
     m_searchTaskRunning = false;
     m_searchTaskId = -1;
@@ -1173,44 +1179,38 @@ void EditorSession::handleSearchResult(const SearchResult& result)
     }
 
     bool applied = false;
-    bool continueForward = false;
     if (result.revision == m_document->revision()) {
         if (completedOperation == SearchOperation::Collect) {
             applied = m_searchState->applyResult(result);
-            if (applied) {
-                const bool selected =
-                    m_searchState->selectFirstAtOrAfter(preferredOffset);
-                if (!selected && m_searchState->isTruncated()) {
-                    continueForward = true;
-                } else if (!selected
-                           && !m_searchState->matches().isEmpty()) {
-                    m_searchState->setCurrentIndex(0);
-                }
-            }
         } else if (m_searchState->accepts(result)) {
-            m_searchState->setCurrentMatch(
-                result.matches.isEmpty()
-                    ? SearchMatch()
-                    : result.matches.first());
-            applied = true;
+            if (!result.matches.isEmpty()) {
+                const bool forward =
+                    completedOperation
+                    == SearchOperation::WindowForward;
+                const int firstOrdinal = result.wrapped
+                    ? (forward
+                           ? 0
+                           : m_searchState->totalMatchCount()
+                               - result.matches.size())
+                    : (forward
+                           ? sourceOrdinal + 1
+                           : sourceOrdinal
+                               - result.matches.size());
+                m_searchState->replaceWindow(
+                    result.matches,
+                    firstOrdinal);
+                m_searchState->setCurrentCachedIndex(
+                    forward
+                        ? 0
+                        : result.matches.size() - 1);
+                applied = true;
+            }
         }
     }
     if (applied && selectMatch) {
         selectSearchMatch();
     }
     invalidateVisibleSearchDecorations();
-    if (continueForward) {
-        const int requestId = ++m_nextSearchRequestId;
-        m_searchState->beginNavigation(requestId);
-        launchSearch(m_searchState->query(),
-                     requestId,
-                     m_document->revision(),
-                     SearchOperation::FindForward,
-                     preferredOffset,
-                     preferredOffset,
-                     selectMatch);
-        return;
-    }
     if (m_searchTaskToken) {
         m_searchTaskToken->release();
     }

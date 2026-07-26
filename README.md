@@ -2,7 +2,7 @@
 
 使用 Qt 5.15.1、QML 和 C++14 实现的大文件 NC 文本编辑器。
 当前架构以
-[editor_architecture_call_relationships_v16.md](editor_architecture_call_relationships_v16.md)
+[editor_architecture_call_relationships_v17.md](editor_architecture_call_relationships_v17.md)
 为基准，更早版本作为历史设计记录保留。
 
 ## 架构
@@ -17,7 +17,7 @@
 - `TextDecorationStore` 统一保存语法、搜索和未来诊断的文本装饰。
 - `EditorViewLayout` 使用 Qt 字体布局处理非 ASCII 文本，Rope 不保存显示宽度。
 - `EditorViewLayout` 生成可复用的 `EditorLayoutSnapshot`，绘制、命中测试和输入法共享同一份布局结果。
-- `Renderer` 只消费当前帧 `RenderFrame`，不重新创建 `QTextLayout`。
+- `Renderer` 只消费当前帧 `RenderFrame` 中的文本或 `QGlyphRun`，不访问 `QTextLayout`。
 - `WorkspaceTaskGate` 与单线程 `AsyncTaskService` 保证耗时任务串行执行。
 
 ## 固定限制
@@ -40,7 +40,7 @@
 - 基于 `QTextLayout` 的中文正文、光标、选区和输入法显示。
 - 插入、删除、批量替换、撤销和恢复。
 - 大文件可见区域渲染、虚拟滚动和长行水平滚动。
-- 异步搜索、截断结果方向导航、当前匹配选择、替换和全部替换。
+- 异步搜索、精确匹配计数、有界结果窗口、跨窗口方向导航、替换和全部替换。
 - 可滚动侧边栏、长按浮动菜单和唯一查找替换对话框。
 
 NC 语义解析、诊断、多光标和同一文档多窗口共享尚未实现。

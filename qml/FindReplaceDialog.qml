@@ -4,7 +4,7 @@ import QtQuick.Layouts 1.15
 
 Popup {
     id: root
-    property var session
+    property QtObject session: null
     property alias queryText: queryField.text
     property alias replacementText: replacementField.text
     property string submittedQuery: ""
@@ -196,12 +196,14 @@ Popup {
         searchDelay.stop()
         pendingCommand = 0
         submittedQuery = ""
-        if (session)
-            session.endSearch()
+        var closingSession = session
+        if (closingSession)
+            closingSession.endSearch()
+        session = null
     }
 
     Connections {
-        target: root.session
+        target: root.session ? root.session : null
         function onSearchChanged() {
             if (!root.session
                     || root.pendingCommand === 0

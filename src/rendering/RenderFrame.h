@@ -6,18 +6,20 @@
 
 #include <QColor>
 #include <QFont>
+#include <QGlyphRun>
 #include <QPointF>
 #include <QRectF>
 #include <QString>
 #include <QVector>
 
-#include <memory>
-
-class QTextLayout;
-
 struct RenderFormatRange {
     int start = 0;
     int length = 0;
+    QColor color;
+};
+
+struct RenderGlyphRun {
+    QGlyphRun glyphs;
     QColor color;
 };
 
@@ -30,7 +32,7 @@ struct RenderLine {
     QVector<RenderFormatRange> formats;
     bool ascii = true;
     int layoutFirstColumn = 0;
-    std::shared_ptr<QTextLayout> textLayout;
+    QVector<RenderGlyphRun> glyphRuns;
 };
 
 struct RenderSearchRect {
@@ -43,7 +45,7 @@ struct RenderPreedit {
     QRectF rect;
     QRectF cursorRect;
     bool ascii = true;
-    std::shared_ptr<QTextLayout> textLayout;
+    QVector<RenderGlyphRun> glyphRuns;
 };
 
 struct RenderTheme {
@@ -101,4 +103,3 @@ RenderFrame composeRenderFrame(
     const EditorViewConfig& config,
     const QRectF& exposedRect,
     qreal devicePixelRatio);
-

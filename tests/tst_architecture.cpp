@@ -287,7 +287,8 @@ void ArchitectureTests::rendererPaintConsumesPreparedRenderFrame()
     for (const QByteArray& name : forbidden) {
         QVERIFY2(!contents.contains(name), name.constData());
     }
-    QVERIFY(contents.contains("drawPreparedLayout"));
+    QVERIFY(contents.contains("drawGlyphRuns"));
+    QVERIFY(!contents.contains("QTextLayout"));
     QVERIFY(contents.contains("paintBackground"));
     QVERIFY(contents.contains("paintUnderlays"));
     QVERIFY(contents.contains("paintGutter"));
@@ -313,6 +314,7 @@ void ArchitectureTests::renderFrameComposerOwnsSemanticConversion()
     }
     QVERIFY(contents.contains("composeRenderFrame"));
     QVERIFY(contents.contains("layout.rectsForRange"));
+    QVERIFY(contents.contains("prepareGlyphRuns"));
 }
 
 void ArchitectureTests::sessionUsesSnapshotRenderPipeline()
