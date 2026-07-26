@@ -1,9 +1,6 @@
 #pragma once
 
-#include "editing/EditResult.h"
-#include "io/LoadedDocument.h"
-#include "io/TextSnapshot.h"
-#include "search/SearchTypes.h"
+#include "io/DocumentTransfer.h"
 
 #include <QObject>
 #include <QPair>
@@ -18,25 +15,26 @@
 
 class AsyncTaskService;
 class DocumentModel;
+class EditorClipboard;
 class EditCommand;
 enum class EditDirection;
+enum class SearchDirection;
 class EditorCursor;
 class EditorViewLayout;
-class HighlightStore;
 class ParserService;
 class QFont;
-class QPainter;
-class Renderer;
 class SearchState;
 class EditorWorkspace;
 class UndoManager;
 class WorkspaceTaskGate;
 class HeavyTaskToken;
-struct RenderContext;
-struct EditFootprint;
+class TextDecorationStore;
+struct EditorLayoutSnapshot;
+struct EditorViewConfig;
+struct EditResult;
+struct RenderFrame;
 struct SearchMatch;
 struct SearchResult;
-struct TextSlice;
 
 class EditorSession : public QObject {
     Q_OBJECT
@@ -52,7 +50,6 @@ class EditorSession : public QObject {
     Q_PROPERTY(int currentSearchIndex READ currentSearchIndex NOTIFY searchChanged)
     Q_PROPERTY(QString searchSummary READ searchSummary NOTIFY searchChanged)
     Q_PROPERTY(int maximumSearchQueryLength READ maximumSearchQueryLength CONSTANT)
-    Q_PROPERTY(bool canReplaceAll READ canReplaceAll NOTIFY searchChanged)
     Q_PROPERTY(int replaceAllLimit READ replaceAllLimit CONSTANT)
     Q_PROPERTY(QString replaceAllStatus READ replaceAllStatus NOTIFY searchChanged)
     Q_PROPERTY(qreal verticalScrollPosition READ verticalScrollPosition WRITE setVerticalScrollPosition NOTIFY scrollChanged)
@@ -62,9 +59,16 @@ class EditorSession : public QObject {
     Q_PROPERTY(QString scrollSummary READ scrollSummary NOTIFY scrollSummaryChanged)
 
 public:
+    EditorSession(AsyncTaskService& async,
+                  WorkspaceTaskGate& taskGate,
+                  EditorClipboard& clipboard,
+                  QObject* parent = nullptr);
+#ifdef QT_TESTLIB_LIB
     explicit EditorSession(AsyncTaskService* async = nullptr,
                            QObject* parent = nullptr,
-                           WorkspaceTaskGate* taskGate = nullptr);
+                           WorkspaceTaskGate* taskGate = nullptr,
+                           EditorClipboard* clipboard = nullptr);
+#endif
     ~EditorSession() override;
 
     bool initialize(LoadedDocument loaded);
@@ -80,18 +84,17 @@ public:
     const DocumentModel* document() const;
     EditorCursor* cursor();
     const EditorCursor* cursor() const;
-    Renderer* renderer();
-    HighlightStore* highlightStore();
-    SearchState* searchState();
 #ifdef QT_TESTLIB_LIB
+    TextDecorationStore* decorationStore();
+    SearchState* searchState();
     DocumentModel* mutableDocumentForTests();
-    EditorViewLayout* viewportController();
-    EditorViewLayout* layoutEngine();
+    EditorViewLayout* viewLayoutForTests();
     bool canUndo() const;
     bool canRedo() const;
 #endif
 
-    void render(QPainter* painter, const QRectF& exposedRect, qreal devicePixelRatio);
+    RenderFrame buildRenderFrame(const QRectF& exposedRect,
+                                 qreal devicePixelRatio);
     QRectF inputMethodCursorRect() const;
     QFont editorFont() const;
     int positionAt(const QPointF& point) const;
@@ -100,17 +103,17 @@ public:
     void prepareVisibleHighlights();
 
     void insertText(const QString& text);
-    void insertSlice(const TextSlice& text);
     void deleteBackward();
     void deleteForward();
+#ifdef QT_TESTLIB_LIB
     void replaceRange(int offset, int length, const QString& text);
     void replaceRanges(const QVector<QPair<int, int>>& ranges, const QString& text);
-    TextSlice selectedSlice() const;
+#endif
 
     void moveCursorPageUp(bool select);
     void moveCursorPageDown(bool select);
     void setCursorFromPoint(const QPointF& point, bool select);
-    void updateSelectionFromPoint(const QPointF& point);
+    bool updateSelectionFromPoint(const QPointF& point);
     void scrollBy(qreal dx, qreal dy);
     void setScroll(qreal x, qreal y);
 
@@ -131,7 +134,6 @@ public:
     int currentSearchIndex() const;
     QString searchSummary() const;
     int maximumSearchQueryLength() const;
-    bool canReplaceAll() const;
     int replaceAllLimit() const;
     QString replaceAllStatus() const;
     qreal verticalScrollPosition() const;
@@ -144,8 +146,7 @@ public:
 
     Q_INVOKABLE void copySelection();
     Q_INVOKABLE void cutSelection();
-    Q_INVOKABLE void pasteText(const QString& text);
-    Q_INVOKABLE void pasteFromClipboard();
+    Q_INVOKABLE void paste();
     Q_INVOKABLE void deleteSelection();
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
@@ -174,34 +175,49 @@ signals:
 
 private:
     friend class EditorWorkspace;
-    void applyCommand(std::unique_ptr<EditCommand> command);
+    EditorSession(AsyncTaskService* async,
+                  WorkspaceTaskGate* taskGate,
+                  EditorClipboard* clipboard,
+                  QObject* parent);
+    void applyCommand(EditCommand command);
     void applyHistory(EditDirection direction);
     void finishEdit(const EditResult& result);
-    RenderContext buildRenderContext(const QRectF& exposedRect,
-                                     qreal devicePixelRatio) const;
-    bool copySelectionToClipboard();
+#ifndef QT_TESTLIB_LIB
+    void replaceRange(int offset, int length, const QString& text);
+    void replaceRanges(const QVector<QPair<int, int>>& ranges,
+                       const QString& text);
+#endif
+    void prepareVisibleHighlights(
+        const EditorLayoutSnapshot& layout);
+    bool copySelectionToEditorClipboard();
     void ensureCursorVisible();
     void notifyViewportChanged();
     static QString normalizeLineEndings(const QString& text);
 
+    enum class SearchOperation {
+        Collect,
+        FindForward,
+        FindBackward
+    };
+
     void startSearch(const QString& query,
-                     int startOffset = 0,
-                     int endOffset = -1,
-                     bool keepLastMatches = false);
+                     int preferredOffset,
+                     bool selectMatch);
+    void startDirectionalSearch(SearchDirection direction);
     void launchSearch(const QString& query,
                       int requestId,
                       int revision,
-                      int startOffset,
-                      int endOffset,
-                      bool keepLastMatches);
+                      SearchOperation operation,
+                      int anchorOffset,
+                      int preferredOffset,
+                      bool selectMatch);
     void handleSearchResult(const SearchResult& result);
     void cancelSearchTask();
-    bool applyIncrementalSearchReplacement(const QString& query,
-                                           const QVector<SearchMatch>& previousMatches,
-                                           int previousCurrentIndex,
-                                           int offset,
-                                           int removedLength,
-                                           int replacementLength);
+    void scheduleSearchRefresh(int preferredOffset, bool selectMatch);
+    void invalidateVisibleSearchDecorations();
+    void prepareVisibleSearchDecorations(
+        const EditorLayoutSnapshot& layout);
+    bool replaceAllAllowed() const;
     void selectSearchMatch();
 private:
     static constexpr int MaxReplaceAllMatches = 1000;
@@ -210,34 +226,43 @@ private:
         QString query;
         int requestId = 0;
         int revision = -1;
-        int startOffset = 0;
-        int endOffset = -1;
-        bool keepLastMatches = false;
+        SearchOperation operation = SearchOperation::Collect;
+        int anchorOffset = 0;
+        int preferredOffset = 0;
+        bool selectMatch = false;
         bool valid = false;
     };
 
     std::unique_ptr<DocumentModel> m_document;
     std::unique_ptr<EditorCursor> m_cursor;
+    std::unique_ptr<EditorViewConfig> m_viewConfig;
     std::unique_ptr<EditorViewLayout> m_viewLayout;
-    std::unique_ptr<Renderer> m_renderer;
     std::unique_ptr<UndoManager> m_undoManager;
     std::unique_ptr<ParserService> m_parserService;
-    std::unique_ptr<HighlightStore> m_highlightStore;
+    std::unique_ptr<TextDecorationStore> m_decorationStore;
     std::unique_ptr<SearchState> m_searchState;
     AsyncTaskService* m_async = nullptr;
     WorkspaceTaskGate* m_taskGate = nullptr;
+    EditorClipboard* m_clipboard = nullptr;
     std::shared_ptr<HeavyTaskToken> m_searchTaskToken;
     std::shared_ptr<std::atomic_bool> m_searchCancelFlag;
     PendingSearch m_pendingSearch;
     QTimer m_searchRefreshTimer;
-    TextSnapshot m_cachedSearchSnapshot;
     QString m_preeditText;
-    int m_cachedSearchSnapshotRevision = -1;
+    QString m_visibleSearchQuery;
+    int m_visibleSearchRevision = -1;
+    int m_visibleSearchStart = -1;
+    int m_visibleSearchEnd = -1;
+    int m_refreshPreferredOffset = 0;
+    int m_runningSearchPreferredOffset = 0;
     int m_nextSearchRequestId = 0;
     int m_searchTaskId = -1;
     int m_preeditCursor = 0;
+    SearchOperation m_runningSearchOperation = SearchOperation::Collect;
     bool m_multiSelectMode = false;
     bool m_enabled = true;
     bool m_searchTaskRunning = false;
+    bool m_refreshSelectMatch = false;
+    bool m_runningSearchSelectMatch = false;
     bool m_shuttingDown = false;
 };

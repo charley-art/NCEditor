@@ -1,24 +1,18 @@
 #pragma once
 
-#include "document/ChangeSet.h"
 #include "document/PersistentRope.h"
 #include "document/TextDocumentReader.h"
-#include "io/LoadedDocument.h"
-#include "io/TextSnapshot.h"
+#include "editing/EditTypes.h"
+#include "io/DocumentTransfer.h"
 
 #include <QObject>
-#include <QPair>
 #include <QString>
-#include <QVector>
 
-#include <cstddef>
 #include <functional>
 
-struct DocumentMutationResult {
-    ChangeSet changes;
-    QString errorMessage;
-    bool applied = false;
-};
+class EditCommand;
+enum class EditDirection;
+class UndoManager;
 
 class DocumentModel : public QObject, public TextDocumentReader {
     Q_OBJECT
@@ -30,7 +24,7 @@ public:
 
     int length() const override;
     int lineCount() const override;
-    int revision() const;
+    int revision() const override;
     int savedRevision() const;
     int contentStateId() const;
     int savedContentStateId() const;
@@ -41,55 +35,49 @@ public:
     QString lineEnding() const;
     bool isDirty() const;
 
+#ifdef QT_TESTLIB_LIB
     QString allText() const;
-    QString text(int offset, int length) const;
-    TextSlice slice(int offset, int length, bool includeLineStarts = true) const;
+#endif
+    QString text(int offset, int length) const override;
     QString lineText(int line) const;
     QString lineTextRange(int line, int firstColumn, int maxLength) const;
     int lineStartOffset(int line) const override;
     int lineEndOffset(int line) const override;
     int lineLength(int line) const override;
-    void forEachChunk(const std::function<void(int offset, const QString& text)>& visitor) const;
+    void forEachChunk(
+        const std::function<void(int offset, const QString& text)>& visitor) const;
 
     int lineFromOffset(int offset) const override;
     int columnFromOffset(int offset) const override;
     int offsetFromLineColumn(int line, int column) const override;
     int lineBreakCount(int offset, int length) const;
 
-    std::size_t estimatedMemoryBytes() const;
     TextSnapshot createSnapshot() const;
     TextSnapshot createSearchSnapshot() const;
     void markSaved(int savedRevision);
     void markSaved(int savedRevision, int savedContentStateId);
-    void prepareContentState(int contentStateId);
 
 signals:
-    void changed(const ChangeSet& changes);
+    void changed(const DocumentChange& change);
     void dirtyChanged();
 
 private:
-    friend class ReplaceCommand;
-    friend class MultiReplaceCommand;
-#ifdef QT_TESTLIB_LIB
-public:
-#endif
-    DocumentMutationResult replace(int offset, int length, const QString& text);
-    DocumentMutationResult replaceWithSlice(int offset, int length, const TextSlice& text);
-    DocumentMutationResult replaceRanges(const QVector<QPair<int, int>>& ranges,
-                                         const QString& text);
-    DocumentMutationResult replaceRangesWithSlices(
-        const QVector<QPair<int, int>>& ranges,
-        const QVector<TextSlice>& texts);
+    friend class UndoManager;
 
-private:
+    bool applyCommand(const EditCommand& command,
+                      EditDirection direction,
+                      int targetContentStateId,
+                      DocumentChange* change,
+                      QString* errorMessage);
     int clampOffset(int offset) const;
     bool validateInitialDocument(const LoadedDocument& loaded,
                                  QString* errorMessage) const;
     bool validateCandidate(const PersistentRope& candidate,
                            bool deletionOnly,
                            QString* errorMessage) const;
-    DocumentMutationResult rejectedMutation(const QString& errorMessage);
+    void advanceContentState();
 
+private:
     PersistentRope m_text;
     QString m_filePath;
     QString m_displayName;
@@ -100,7 +88,4 @@ private:
     int m_contentStateId = 0;
     int m_savedContentStateId = 0;
     int m_nextContentStateId = 1;
-    int m_preparedContentStateId = -1;
-
-    void advanceContentState();
 };

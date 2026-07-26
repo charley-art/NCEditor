@@ -1,38 +1,49 @@
 # BigNCFileEditor
 
-使用 Qt 5.15、QML 和 C++ 实现的大文件 NC 文本编辑器。当前架构以 [editor_architecture_call_relationships_v12.md](editor_architecture_call_relationships_v12.md) 为准，更早版本作为历史设计保留。
+使用 Qt 5.15.1、QML 和 C++14 实现的大文件 NC 文本编辑器。
+当前架构以
+[editor_architecture_call_relationships_v16.md](editor_architecture_call_relationships_v16.md)
+为基准，更早版本作为历史设计记录保留。
 
 ## 架构
 
-- `EditorWorkspace` 管理最多四个 `EditorSession`、唯一活动窗口以及全局耗时任务资源。
-- `EditorViewItem` 与 `EditorSession` 一一对应，只负责 Qt 输入事件适配和绘制入口。
-- `EditorSession` 独占持有 `DocumentModel`，但不能直接修改正文；所有正文修改必须经过 `UndoManager -> EditCommand -> DocumentModel`。
-- `DocumentModel` 直接持有不可变 `PersistentRope`，统一维护正文、行信息、revision、dirty 状态和单文档容量约束。
-- `SearchEngine` 是无状态纯算法；Session直接向`AsyncTaskService`提交搜索任务并处理返回结果。
-- 搜索和保存通过 O(1) Rope 根快照读取固定 revision，不复制完整正文。
-- `WorkspaceTaskGate` 与单线程 `AsyncTaskService` 保证加载、保存和搜索不会并行执行。
+- `EditorWorkspace` 管理最多四个 `EditorSession`、唯一活动窗口、内部剪贴板和文件任务。
+- `EditorViewItem` 与 `EditorSession` 一一对应，只适配 Qt 输入事件和绘制入口。
+- `EditorSession` 调度 Cursor、布局、渲染、搜索和编辑，不直接修改正文。
+- `EditCommand` 是只记录文本变化的值对象。
+- `UndoManager` 管理最多 50 条 Undo/Redo 历史。
+- `DocumentModel` 是唯一正文修改者，直接持有不可变 `PersistentRope`。
+- `SearchEngine` 是无状态算法，搜索和保存读取 O(1) Rope 快照。
+- `TextDecorationStore` 统一保存语法、搜索和未来诊断的文本装饰。
+- `EditorViewLayout` 使用 Qt 字体布局处理非 ASCII 文本，Rope 不保存显示宽度。
+- `EditorViewLayout` 生成可复用的 `EditorLayoutSnapshot`，绘制、命中测试和输入法共享同一份布局结果。
+- `Renderer` 只消费当前帧 `RenderFrame`，不重新创建 `QTextLayout`。
+- `WorkspaceTaskGate` 与单线程 `AsyncTaskService` 保证耗时任务串行执行。
 
-## 资源约束
+## 固定限制
 
-- 每个文档的受管存储估算不得超过100 MiB，不再维护所有文档的共享总额度。
-- 受管存储包括活动 Rope 叶子、节点和 DocumentModel 基础元数据。
-- ASCII 或 UTF-8 NC 文件解码为 UTF-16 后通常占原始字节数约两倍，因此常见工作范围约为 40 到 50 MiB。
-- Undo/Redo独立限制为最多50条Command；单次交互操作不得超过1 MiB。
-- 原始文件预检查上限为100 MiB，文档最大行数为5,000,000行。
-- 文档操作快捷键和Shift扩展选区保持禁用，选区由长按菜单开启多选后拖动形成。
+- 原始文件最大 100 MiB。
+- 解码后文档最大 48 Mi QChars。
+- 文档最大 5,000,000 行、Rope 最大 100,000 个节点。
+- 单次交互删除量加插入量最大 524,288 QChars。
+- Workspace 内部剪贴板最大 524,288 QChars。
+- Undo/Redo 总计最多 50 条 Command。
+
+编辑器不访问系统剪贴板。文档操作快捷键和 Shift 扩展选区保持禁用，
+选区由长按菜单开启多选后拖动形成。
 
 ## 已实现
 
-- UTF-8、UTF-16 LE/BE、GB18030检测以及分块加载和保存
-- LF/CRLF归一化和原格式保存
-- 光标移动、鼠标多选、剪贴板和输入法预编辑
-- 插入、删除、批量替换、撤销和恢复
-- 大文件可见区域渲染、虚拟滚动和长行水平滚动
-- 异步查找、结果分页、当前匹配选择、替换和全部替换
-- 可滚动侧边栏、长按浮动菜单和唯一查找替换对话框
-- 持久化 Rope、O(1) 快照以及树内行号/列号查询
+- UTF-8、UTF-8 BOM、UTF-16 LE/BE 和 GB18030 探测。
+- 分块加载、分块保存、LF/CRLF 归一化与原格式保存。
+- 光标移动、鼠标多选、内部复制粘贴和输入法预编辑。
+- 基于 `QTextLayout` 的中文正文、光标、选区和输入法显示。
+- 插入、删除、批量替换、撤销和恢复。
+- 大文件可见区域渲染、虚拟滚动和长行水平滚动。
+- 异步搜索、截断结果方向导航、当前匹配选择、替换和全部替换。
+- 可滚动侧边栏、长按浮动菜单和唯一查找替换对话框。
 
-NC语义解析、诊断、多光标和同一文档多窗口共享尚未实现。
+NC 语义解析、诊断、多光标和同一文档多窗口共享尚未实现。
 
 ## 构建
 
@@ -41,4 +52,7 @@ C:\Qt\5.15.1\mingw81_64\bin\qmake.exe BigNCFileEditor.pro
 C:\Qt\Tools\mingw810_64\bin\mingw32-make.exe -j4
 ```
 
-测试工程位于 `tests/tests.pro`，覆盖 Rope 随机差异、加载、编辑、撤销、渲染、搜索、容量限制和保存。
+测试工程位于 `tests/tests.pro`，覆盖 Rope 随机差异、编辑、撤销、渲染、
+搜索、文件 IO、固定限制和架构依赖。
+
+也可以使用 CMake 同时构建应用和 `editor_core_tests`，并通过 `ctest` 运行测试。

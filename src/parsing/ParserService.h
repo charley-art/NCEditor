@@ -1,26 +1,13 @@
 #pragma once
 
-#include <QObject>
+#include "decorations/TextDecoration.h"
 
-class DocumentModel;
-class HighlightStore;
-struct ChangeSet;
-struct VisibleTextRange;
+#include <QString>
+#include <QVector>
 
-class ParserService : public QObject {
-    Q_OBJECT
-
+class ParserService {
 public:
-    explicit ParserService(QObject* parent = nullptr);
-    void attach(DocumentModel* document);
-    void attachStore(HighlightStore* store);
-    void scheduleParse(const ChangeSet& changes);
-    void prepareVisibleRange(const VisibleTextRange& range);
-
-signals:
-    void highlightChanged();
-
-private:
-    DocumentModel* m_document = nullptr;
-    HighlightStore* m_store = nullptr;
+    QVector<TextDecoration> parseVisibleText(
+        int documentOffset,
+        const QString& text) const;
 };

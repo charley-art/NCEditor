@@ -15,7 +15,13 @@ PersistentRope::Node::Node(QString textValue,
     , left(std::move(leftValue))
     , right(std::move(rightValue))
 {
-    ownLineBreaks = PersistentRope::countLineBreaks(text, 0, text.length());
+    for (int i = 0; i < text.length(); ++i) {
+        const QChar character = text.at(i);
+        if (character == QLatin1Char('\n')) {
+            lineBreakOffsets.append(i);
+        }
+    }
+    ownLineBreaks = lineBreakOffsets.size();
     subtreeLength = PersistentRope::nodeLength(left)
         + text.length()
         + PersistentRope::nodeLength(right);
@@ -25,15 +31,27 @@ PersistentRope::Node::Node(QString textValue,
     subtreeNodeCount = PersistentRope::nodeCount(left)
         + 1
         + PersistentRope::nodeCount(right);
-    const std::size_t ownTextBytes =
-        static_cast<std::size_t>(text.capacity()) * sizeof(QChar);
-    subtreeTextBytes = PersistentRope::nodeTextBytes(left)
-        + ownTextBytes
-        + PersistentRope::nodeTextBytes(right);
-    subtreeMemoryBytes = PersistentRope::nodeMemoryBytes(left)
-        + sizeof(Node)
-        + ownTextBytes
-        + PersistentRope::nodeMemoryBytes(right);
+}
+
+PersistentRope::Node::Node(const Node& source,
+                           NodePtr leftValue,
+                           NodePtr rightValue)
+    : text(source.text)
+    , priority(source.priority)
+    , left(std::move(leftValue))
+    , right(std::move(rightValue))
+    , lineBreakOffsets(source.lineBreakOffsets)
+    , ownLineBreaks(source.ownLineBreaks)
+{
+    subtreeLength = PersistentRope::nodeLength(left)
+        + text.length()
+        + PersistentRope::nodeLength(right);
+    subtreeLineBreaks = PersistentRope::nodeLineBreaks(left)
+        + ownLineBreaks
+        + PersistentRope::nodeLineBreaks(right);
+    subtreeNodeCount = PersistentRope::nodeCount(left)
+        + 1
+        + PersistentRope::nodeCount(right);
 }
 
 PersistentRope::Snapshot::Snapshot(NodePtr root)
@@ -54,13 +72,6 @@ int PersistentRope::Snapshot::lineCount() const
 QString PersistentRope::Snapshot::text(int offset, int length) const
 {
     return PersistentRope::text(m_root, offset, length);
-}
-
-TextSlice PersistentRope::Snapshot::slice(int offset,
-                                          int length,
-                                          bool includeLineStarts) const
-{
-    return PersistentRope::slice(m_root, offset, length, includeLineStarts);
 }
 
 void PersistentRope::Snapshot::forEachChunk(
@@ -119,13 +130,6 @@ QString PersistentRope::allText() const
 QString PersistentRope::text(int offset, int length) const
 {
     return text(m_root, offset, length);
-}
-
-TextSlice PersistentRope::slice(int offset,
-                                int length,
-                                bool includeLineStarts) const
-{
-    return slice(m_root, offset, length, includeLineStarts);
 }
 
 QChar PersistentRope::charAt(int offset) const
@@ -211,41 +215,16 @@ PersistentRope PersistentRope::replaced(int offset,
     length = std::max(0, std::min(length, this->length() - offset));
 
     quint32 priorityState = m_priorityState;
+    bool replacedInNode = false;
+    const NodePtr direct = replaceInsideSingleNode(
+        m_root, offset, length, insertedText, &replacedInNode);
+    if (replacedInNode) {
+        return PersistentRope(direct, priorityState);
+    }
+
     const auto atStart = splitTree(m_root, offset);
     const auto afterRemoved = splitTree(atStart.second, length);
     const NodePtr inserted = buildText(insertedText, priorityState);
-    const NodePtr withInserted =
-        joinNormalized(atStart.first, inserted, priorityState);
-    return PersistentRope(
-        joinNormalized(withInserted, afterRemoved.second, priorityState),
-        priorityState);
-}
-
-PersistentRope PersistentRope::replacedWithSlice(
-    int offset,
-    int length,
-    const TextSlice& insertedText) const
-{
-    offset = clampOffset(m_root, offset);
-    length = std::max(0, std::min(length, this->length() - offset));
-
-    quint32 priorityState = m_priorityState;
-    const auto atStart = splitTree(m_root, offset);
-    const auto afterRemoved = splitTree(atStart.second, length);
-
-    NodePtr inserted;
-    for (const TextSliceSpan& span : insertedText.spans) {
-        const int start = std::max(0, span.start);
-        const int take = std::max(
-            0, std::min(span.length, span.buffer.length() - start));
-        if (take <= 0) {
-            continue;
-        }
-        const NodePtr spanTree =
-            buildText(span.buffer.mid(start, take), priorityState);
-        inserted = joinNormalized(inserted, spanTree, priorityState);
-    }
-
     const NodePtr withInserted =
         joinNormalized(atStart.first, inserted, priorityState);
     return PersistentRope(
@@ -262,16 +241,6 @@ void PersistentRope::forEachChunk(
     const std::function<void(int offset, const QString& text)>& visitor) const
 {
     visitChunks(m_root, 0, visitor);
-}
-
-std::size_t PersistentRope::estimatedMemoryBytes() const
-{
-    return sizeof(PersistentRope) + nodeMemoryBytes(m_root);
-}
-
-std::size_t PersistentRope::storedTextBytes() const
-{
-    return nodeTextBytes(m_root);
 }
 
 int PersistentRope::nodeCount() const
@@ -292,16 +261,6 @@ int PersistentRope::nodeLineBreaks(const NodePtr& node)
 int PersistentRope::nodeCount(const NodePtr& node)
 {
     return node ? node->subtreeNodeCount : 0;
-}
-
-std::size_t PersistentRope::nodeMemoryBytes(const NodePtr& node)
-{
-    return node ? node->subtreeMemoryBytes : 0;
-}
-
-std::size_t PersistentRope::nodeTextBytes(const NodePtr& node)
-{
-    return node ? node->subtreeTextBytes : 0;
 }
 
 int PersistentRope::countLineBreaks(const QString& text,
@@ -332,6 +291,18 @@ PersistentRope::NodePtr PersistentRope::makeNode(QString text,
         std::move(text), priority, std::move(left), std::move(right));
 }
 
+PersistentRope::NodePtr PersistentRope::rebuildNode(
+    const NodePtr& source,
+    NodePtr left,
+    NodePtr right)
+{
+    if (!source) {
+        return mergeTrees(left, right);
+    }
+    return std::make_shared<const Node>(
+        *source, std::move(left), std::move(right));
+}
+
 PersistentRope::NodePtr PersistentRope::mergeTrees(const NodePtr& left,
                                                     const NodePtr& right)
 {
@@ -342,15 +313,11 @@ PersistentRope::NodePtr PersistentRope::mergeTrees(const NodePtr& left,
         return left;
     }
     if (left->priority <= right->priority) {
-        return makeNode(left->text,
-                        left->priority,
-                        left->left,
-                        mergeTrees(left->right, right));
+        return rebuildNode(
+            left, left->left, mergeTrees(left->right, right));
     }
-    return makeNode(right->text,
-                    right->priority,
-                    mergeTrees(left, right->left),
-                    right->right);
+    return rebuildNode(
+        right, mergeTrees(left, right->left), right->right);
 }
 
 std::pair<PersistentRope::NodePtr, PersistentRope::NodePtr>
@@ -367,27 +334,25 @@ PersistentRope::splitTree(const NodePtr& tree, int offset)
         const auto split = splitTree(tree->left, offset);
         return {
             split.first,
-            makeNode(tree->text, tree->priority,
-                     split.second, tree->right)
+            rebuildNode(tree, split.second, tree->right)
         };
     }
     if (offset > ownEnd) {
         const auto split = splitTree(tree->right, offset - ownEnd);
         return {
-            makeNode(tree->text, tree->priority,
-                     tree->left, split.first),
+            rebuildNode(tree, tree->left, split.first),
             split.second
         };
     }
     if (offset == leftLength) {
         return {
             tree->left,
-            makeNode(tree->text, tree->priority, {}, tree->right)
+            rebuildNode(tree, {}, tree->right)
         };
     }
     if (offset == ownEnd) {
         return {
-            makeNode(tree->text, tree->priority, tree->left, {}),
+            rebuildNode(tree, tree->left, {}),
             tree->right
         };
     }
@@ -428,8 +393,7 @@ PersistentRope::PopResult PersistentRope::popLeftmost(const NodePtr& tree)
         return { tree->right, tree->text, tree->priority };
     }
     PopResult result = popLeftmost(tree->left);
-    result.tree = makeNode(tree->text, tree->priority,
-                           result.tree, tree->right);
+    result.tree = rebuildNode(tree, result.tree, tree->right);
     return result;
 }
 
@@ -442,8 +406,7 @@ PersistentRope::PopResult PersistentRope::popRightmost(const NodePtr& tree)
         return { tree->left, tree->text, tree->priority };
     }
     PopResult result = popRightmost(tree->right);
-    result.tree = makeNode(tree->text, tree->priority,
-                           tree->left, result.tree);
+    result.tree = rebuildNode(tree, tree->left, result.tree);
     return result;
 }
 
@@ -476,6 +439,61 @@ PersistentRope::NodePtr PersistentRope::joinNormalized(
             rightResult.tree);
     }
     return mergeTrees(left, right);
+}
+
+PersistentRope::NodePtr PersistentRope::replaceInsideSingleNode(
+    const NodePtr& tree,
+    int offset,
+    int length,
+    const QString& insertedText,
+    bool* replaced)
+{
+    if (!tree || !replaced) {
+        return tree;
+    }
+
+    const int leftLength = nodeLength(tree->left);
+    const int ownEnd = leftLength + tree->text.length();
+    const int replacementEnd = offset + length;
+    if (replacementEnd <= leftLength) {
+        const NodePtr nextLeft = replaceInsideSingleNode(
+            tree->left, offset, length, insertedText, replaced);
+        return *replaced
+            ? rebuildNode(tree, nextLeft, tree->right)
+            : tree;
+    }
+    if (offset >= ownEnd) {
+        const NodePtr nextRight = replaceInsideSingleNode(
+            tree->right,
+            offset - ownEnd,
+            length,
+            insertedText,
+            replaced);
+        return *replaced
+            ? rebuildNode(tree, tree->left, nextRight)
+            : tree;
+    }
+    if (offset < leftLength || replacementEnd > ownEnd) {
+        return tree;
+    }
+
+    const int localOffset = offset - leftLength;
+    const int nextLength =
+        tree->text.length() - length + insertedText.length();
+    if (nextLength <= 0 || nextLength > MaximumLeafQChars) {
+        return tree;
+    }
+
+    QString nextText;
+    nextText.reserve(nextLength);
+    nextText.append(tree->text.constData(), localOffset);
+    nextText.append(insertedText);
+    const int suffixStart = localOffset + length;
+    nextText.append(tree->text.constData() + suffixStart,
+                    tree->text.length() - suffixStart);
+    *replaced = true;
+    return makeNode(
+        std::move(nextText), tree->priority, tree->left, tree->right);
 }
 
 PersistentRope::NodePtr PersistentRope::buildText(
@@ -514,8 +532,10 @@ PersistentRope::NodePtr PersistentRope::buildChunks(
 {
     NodePtr result;
     for (QString& chunk : chunks) {
+        NodePtr chunkTree = buildText(chunk, priorityState);
+        QString().swap(chunk);
         result = joinNormalized(
-            result, buildText(chunk, priorityState), priorityState);
+            result, chunkTree, priorityState);
     }
     return result;
 }
@@ -587,7 +607,10 @@ int PersistentRope::lineFromOffset(const NodePtr& root, int offset)
         const int inText = std::min(
             node->text.length(), relativeOffset - leftLength);
         if (relativeOffset <= leftLength + node->text.length()) {
-            line += countLineBreaks(node->text, 0, inText);
+            line += static_cast<int>(std::lower_bound(
+                node->lineBreakOffsets.cbegin(),
+                node->lineBreakOffsets.cend(),
+                inText) - node->lineBreakOffsets.cbegin());
             return line;
         }
 
@@ -624,16 +647,7 @@ int PersistentRope::lineStartOffset(const NodePtr& root, int line)
         offsetBefore += leftLength;
         if (targetBreak < breaksBefore + node->ownLineBreaks) {
             const int localTarget = targetBreak - breaksBefore;
-            int seen = 0;
-            for (int i = 0; i < node->text.length(); ++i) {
-                if (node->text.at(i) == QLatin1Char('\n')) {
-                    if (seen == localTarget) {
-                        return offsetBefore + i + 1;
-                    }
-                    ++seen;
-                }
-            }
-            return offsetBefore + node->text.length();
+            return offsetBefore + node->lineBreakOffsets.at(localTarget) + 1;
         }
 
         breaksBefore += node->ownLineBreaks;
@@ -680,47 +694,6 @@ QString PersistentRope::text(const NodePtr& root,
     return result;
 }
 
-TextSlice PersistentRope::slice(const NodePtr& root,
-                                int offset,
-                                int length,
-                                bool includeLineStarts)
-{
-    offset = clampOffset(root, offset);
-    length = std::max(
-        0, std::min(length, nodeLength(root) - offset));
-
-    TextSlice result;
-    result.totalLength = length;
-    result.lineStartsKnown = includeLineStarts;
-    if (length <= 0) {
-        return result;
-    }
-
-    visitRange(root, 0, offset, offset + length,
-               [&result, offset, includeLineStarts](
-                   int absoluteOffset,
-                   const QString& textValue,
-                   int start,
-                   int take) {
-        TextSliceSpan span;
-        span.buffer = textValue;
-        span.start = start;
-        span.length = take;
-        result.spans.append(std::move(span));
-
-        if (!includeLineStarts) {
-            return;
-        }
-        for (int i = 0; i < take; ++i) {
-            if (textValue.at(start + i) == QLatin1Char('\n')) {
-                result.relativeLineStarts.append(
-                    absoluteOffset - offset + i + 1);
-            }
-        }
-    });
-    return result;
-}
-
 int PersistentRope::clampOffset(const NodePtr& root, int offset)
 {
     return std::max(0, std::min(offset, nodeLength(root)));
@@ -745,14 +718,10 @@ bool PersistentRope::invariantsHoldForTests() const
     int computedLength = 0;
     int computedLineBreaks = 0;
     int computedCount = 0;
-    std::size_t computedMemory = 0;
-    std::size_t computedText = 0;
     return invariantsHold(m_root,
                           &computedLength,
                           &computedLineBreaks,
-                          &computedCount,
-                          &computedMemory,
-                          &computedText);
+                          &computedCount);
 }
 
 int PersistentRope::depth(const NodePtr& node)
@@ -766,41 +735,29 @@ bool PersistentRope::invariantsHold(
     const NodePtr& node,
     int* length,
     int* lineBreaks,
-    int* count,
-    std::size_t* memoryBytes,
-    std::size_t* textBytes)
+    int* count)
 {
     if (!node) {
         *length = 0;
         *lineBreaks = 0;
         *count = 0;
-        *memoryBytes = 0;
-        *textBytes = 0;
         return true;
     }
 
     int leftLength = 0;
     int leftBreaks = 0;
     int leftCount = 0;
-    std::size_t leftMemory = 0;
-    std::size_t leftText = 0;
     int rightLength = 0;
     int rightBreaks = 0;
     int rightCount = 0;
-    std::size_t rightMemory = 0;
-    std::size_t rightText = 0;
     if (!invariantsHold(node->left,
                         &leftLength,
                         &leftBreaks,
-                        &leftCount,
-                        &leftMemory,
-                        &leftText)
+                        &leftCount)
         || !invariantsHold(node->right,
                            &rightLength,
                            &rightBreaks,
-                           &rightCount,
-                           &rightMemory,
-                           &rightText)) {
+                           &rightCount)) {
         return false;
     }
     if (node->text.isEmpty()
@@ -812,19 +769,14 @@ bool PersistentRope::invariantsHold(
 
     const int ownBreaks =
         countLineBreaks(node->text, 0, node->text.length());
-    const std::size_t ownText =
-        static_cast<std::size_t>(node->text.capacity()) * sizeof(QChar);
     *length = leftLength + node->text.length() + rightLength;
     *lineBreaks = leftBreaks + ownBreaks + rightBreaks;
     *count = leftCount + 1 + rightCount;
-    *textBytes = leftText + ownText + rightText;
-    *memoryBytes = leftMemory + sizeof(Node) + ownText + rightMemory;
 
     return node->ownLineBreaks == ownBreaks
+        && node->lineBreakOffsets.size() == ownBreaks
         && node->subtreeLength == *length
         && node->subtreeLineBreaks == *lineBreaks
-        && node->subtreeNodeCount == *count
-        && node->subtreeTextBytes == *textBytes
-        && node->subtreeMemoryBytes == *memoryBytes;
+        && node->subtreeNodeCount == *count;
 }
 #endif

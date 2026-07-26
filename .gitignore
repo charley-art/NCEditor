@@ -2,11 +2,14 @@
 /build*/
 /debug/
 /release/
+**/release/
 
 # qmake
 /.qmake.stash
 /Makefile
+**/Makefile
 /Makefile.*
+**/Makefile.*
 *.o
 *.obj
 *.a
@@ -35,6 +38,10 @@
 *-stdout.txt
 *-stderr.txt
 test-results*.txt
+*-test-results.txt
+*-results.txt
+**/object_script.*
+target_wrapper.bat
 
 # Operating-system files
 Thumbs.db

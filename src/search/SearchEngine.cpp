@@ -9,10 +9,34 @@ bool isCanceled(const std::shared_ptr<std::atomic_bool>& flag)
     return flag && flag->load(std::memory_order_relaxed);
 }
 
+QString foldedText(const QString& text)
+{
+    QString folded;
+    folded.resize(text.length());
+    for (int index = 0; index < text.length(); ++index) {
+        folded[index] = text.at(index).toCaseFolded();
+    }
+    return folded;
 }
 
-SearchResult SearchEngine::search(const SearchRequest& request,
-                                  const std::shared_ptr<std::atomic_bool>& cancelFlag)
+QVector<int> prefixTable(const QString& pattern)
+{
+    QVector<int> prefix(pattern.length(), 0);
+    for (int index = 1, matched = 0; index < pattern.length(); ++index) {
+        while (matched > 0 && pattern.at(index) != pattern.at(matched)) {
+            matched = prefix.at(matched - 1);
+        }
+        if (pattern.at(index) == pattern.at(matched)) {
+            ++matched;
+        }
+        prefix[index] = matched;
+    }
+    return prefix;
+}
+
+SearchResult scan(const SearchRequest& request,
+                  bool keepLastMatch,
+                  const std::shared_ptr<std::atomic_bool>& cancelFlag)
 {
     SearchResult result;
     result.query = request.query;
@@ -24,137 +48,181 @@ SearchResult SearchEngine::search(const SearchRequest& request,
         return result;
     }
 
-    QString foldedQuery;
-    foldedQuery.resize(request.query.length());
-    for (int i = 0; i < request.query.length(); ++i) {
-        if ((i & 4095) == 0 && isCanceled(cancelFlag)) {
-            result.canceled = true;
-            return result;
-        }
-        foldedQuery[i] = request.query.at(i).toCaseFolded();
-    }
-
-    QVector<int> prefix(foldedQuery.length(), 0);
-    for (int i = 1, matched = 0; i < foldedQuery.length(); ++i) {
-        while (matched > 0 && foldedQuery.at(i) != foldedQuery.at(matched)) {
-            matched = prefix.at(matched - 1);
-        }
-        if (foldedQuery.at(i) == foldedQuery.at(matched)) {
-            ++matched;
-        }
-        prefix[i] = matched;
-    }
-
+    const QString foldedQuery = foldedText(request.query);
+    const QVector<int> prefix = prefixTable(foldedQuery);
     const int documentLength = request.snapshot.content.length();
-    const int startOffset = std::max(0, std::min(request.startOffset, documentLength));
-    const int endOffset = request.endOffset < 0
-        ? -1
-        : std::max(0, std::min(request.endOffset, documentLength));
-    const int maxStored = request.maximumStoredMatches;
-    int eligibleCount = 0;
+    const int rangeStart =
+        std::max(0, std::min(request.startOffset, documentLength));
+    const int rangeEnd = request.endOffset < 0
+        ? documentLength
+        : std::max(rangeStart,
+                   std::min(request.endOffset, documentLength));
+    const int maximum = request.maximumStoredMatches;
+    int matched = 0;
+    int expectedOffset = rangeStart;
     bool stopped = false;
 
-    auto recordMatch = [&](int offset) {
-        if (offset < startOffset) {
-            return true;
-        }
-        if (endOffset >= 0 && offset >= endOffset) {
-            stopped = true;
-            return false;
-        }
-
-        ++eligibleCount;
-        SearchMatch match;
-        match.offset = offset;
-        match.length = request.query.length();
-        if (request.keepLastMatches) {
-            if (maxStored < 0 || result.matches.size() < maxStored) {
-                result.matches.append(match);
-            } else if (maxStored > 0) {
-                result.matches[(eligibleCount - 1) % maxStored] = match;
-                result.limited = true;
-            }
-            return true;
-        }
-
-        if (maxStored < 0 || result.matches.size() < maxStored) {
-            result.matches.append(match);
-            return true;
-        }
-        result.limited = true;
-        stopped = true;
-        return false;
-    };
-
-    int matched = 0;
-    int expectedOffset = startOffset;
-    auto scanSegment = [&](const QString& text, int textStart, int length, int baseOffset) {
-        if (stopped || length <= 0 || baseOffset + length <= startOffset) {
-            return;
-        }
-        int localStart = std::max(0, startOffset - baseOffset);
-        if (baseOffset + localStart != expectedOffset) {
-            matched = 0;
-        }
-        for (int i = localStart; i < length && !stopped; ++i) {
-            const int globalOffset = baseOffset + i;
-            if (((globalOffset - startOffset) & 16383) == 0 && isCanceled(cancelFlag)) {
-                result.canceled = true;
-                stopped = true;
+    request.snapshot.content.forEachChunk(
+        [&](int chunkOffset, const QString& text) {
+            if (stopped || chunkOffset + text.length() <= rangeStart
+                || chunkOffset >= rangeEnd) {
                 return;
             }
-            if (endOffset >= 0 && globalOffset >= endOffset + foldedQuery.length()) {
-                stopped = true;
-                return;
-            }
-            const QChar ch = text.at(textStart + i).toCaseFolded();
-            while (matched > 0 && ch != foldedQuery.at(matched)) {
-                matched = prefix.at(matched - 1);
-            }
-            if (ch == foldedQuery.at(matched)) {
-                ++matched;
-            }
-            if (matched == foldedQuery.length()) {
-                if (!recordMatch(globalOffset - foldedQuery.length() + 1)) {
-                    return;
-                }
-                // Search results intentionally use non-overlapping matches.
+
+            const int localStart =
+                std::max(0, rangeStart - chunkOffset);
+            const int localEnd =
+                std::min(text.length(), rangeEnd - chunkOffset);
+            if (chunkOffset + localStart != expectedOffset) {
                 matched = 0;
             }
-        }
-        expectedOffset = baseOffset + length;
-    };
 
-    request.snapshot.content.forEachChunk(
-        [&](int offset, const QString& text) {
-            if (!stopped) {
-                scanSegment(text, 0, text.length(), offset);
+            for (int index = localStart;
+                 index < localEnd && !stopped;
+                 ++index) {
+                const int globalOffset = chunkOffset + index;
+                if (((globalOffset - rangeStart) & 16383) == 0
+                    && isCanceled(cancelFlag)) {
+                    result.canceled = true;
+                    stopped = true;
+                    break;
+                }
+
+                const QChar character = text.at(index).toCaseFolded();
+                while (matched > 0
+                       && character != foldedQuery.at(matched)) {
+                    matched = prefix.at(matched - 1);
+                }
+                if (character == foldedQuery.at(matched)) {
+                    ++matched;
+                }
+                if (matched != foldedQuery.length()) {
+                    continue;
+                }
+
+                SearchMatch match;
+                match.offset =
+                    globalOffset - foldedQuery.length() + 1;
+                match.length = request.query.length();
+                matched = 0;
+                if (match.offset < rangeStart
+                    || match.offset + match.length > rangeEnd) {
+                    continue;
+                }
+
+                if (keepLastMatch) {
+                    if (result.matches.isEmpty()) {
+                        result.matches.append(match);
+                    } else {
+                        result.matches[0] = match;
+                    }
+                    continue;
+                }
+
+                if (maximum < 0
+                    || result.matches.size() < maximum) {
+                    result.matches.append(match);
+                } else {
+                    result.truncated = true;
+                    stopped = true;
+                }
             }
+            expectedOffset = chunkOffset + localEnd;
         });
 
     if (result.canceled || isCanceled(cancelFlag)) {
         result.canceled = true;
         result.matches.clear();
+        result.truncated = false;
+    }
+    return result;
+}
+
+SearchRequest rangedRequest(const SearchRequest& request,
+                            int startOffset,
+                            int endOffset,
+                            int maximum)
+{
+    SearchRequest ranged = request;
+    ranged.startOffset = startOffset;
+    ranged.endOffset = endOffset;
+    ranged.maximumStoredMatches = maximum;
+    return ranged;
+}
+
+}
+
+SearchResult SearchEngine::findAll(
+    const SearchRequest& request,
+    const std::shared_ptr<std::atomic_bool>& cancelFlag)
+{
+    return scan(request, false, cancelFlag);
+}
+
+SearchResult SearchEngine::findOne(
+    const SearchRequest& request,
+    SearchDirection direction,
+    int anchorOffset,
+    bool wrap,
+    const std::shared_ptr<std::atomic_bool>& cancelFlag)
+{
+    const int length = request.snapshot.content.length();
+    anchorOffset = std::max(0, std::min(anchorOffset, length));
+    SearchResult result;
+    if (direction == SearchDirection::Forward) {
+        result = scan(
+            rangedRequest(request, anchorOffset, length, 1),
+            false,
+            cancelFlag);
+        if (result.matches.isEmpty() && !result.canceled && wrap) {
+            result = scan(
+                rangedRequest(request, 0, anchorOffset, 1),
+                false,
+                cancelFlag);
+        }
         return result;
     }
 
-    if (request.keepLastMatches && maxStored > 0 && eligibleCount > maxStored) {
-        QVector<SearchMatch> ordered;
-        ordered.reserve(result.matches.size());
-        const int oldestIndex = eligibleCount % maxStored;
-        for (int i = 0; i < result.matches.size(); ++i) {
-            ordered.append(result.matches.at((oldestIndex + i) % result.matches.size()));
-        }
-        result.matches.swap(ordered);
-        result.totalCount = maxStored + 1;
-    } else {
-        result.totalCount = eligibleCount;
+    result = scan(
+        rangedRequest(request, 0, anchorOffset, 1),
+        true,
+        cancelFlag);
+    if (result.matches.isEmpty() && !result.canceled && wrap) {
+        result = scan(
+            rangedRequest(request, anchorOffset, length, 1),
+            true,
+            cancelFlag);
     }
-    result.previousPageAvailable = request.keepLastMatches ? result.limited : startOffset > 0;
-    result.nextPageAvailable = request.keepLastMatches || (!request.keepLastMatches && result.limited);
-    result.initialIndex = request.keepLastMatches && !result.matches.isEmpty()
-        ? result.matches.size() - 1
-        : 0;
-    result.limited = result.previousPageAvailable || result.nextPageAvailable;
     return result;
+}
+
+QVector<SearchMatch> SearchEngine::findInRange(
+    const TextSnapshot& snapshot,
+    const QString& query,
+    int startOffset,
+    int endOffset,
+    int maximumMatches)
+{
+    SearchRequest request;
+    request.snapshot = snapshot;
+    request.query = query;
+    request.startOffset = startOffset;
+    request.endOffset = endOffset;
+    request.maximumStoredMatches = maximumMatches;
+    return findAll(request).matches;
+}
+
+bool SearchEngine::matchesAt(
+    const TextSnapshot& snapshot,
+    const QString& query,
+    int offset)
+{
+    if (query.isEmpty() || offset < 0
+        || offset + query.length() > snapshot.content.length()) {
+        return false;
+    }
+    return QString::compare(
+        snapshot.content.text(offset, query.length()),
+        query,
+        Qt::CaseInsensitive) == 0;
 }

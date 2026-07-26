@@ -1,14 +1,14 @@
 #include "async/AsyncTaskService.h"
-#include "commands/ReplaceCommand.h"
+#include "commands/EditCommand.h"
 #include "commands/UndoManager.h"
 #include "cursor/EditorCursor.h"
 #include "document/DocumentModel.h"
 #include "document/PersistentRope.h"
 #include "editing/EditorLimits.h"
-#include "io/LoadedDocument.h"
+#include "io/DocumentTransfer.h"
 #include "search/SearchEngine.h"
 #include "session/EditorSession.h"
-#include "state/SelectionRange.h"
+#include "editing/EditTypes.h"
 #include "workspace/EditorWorkspace.h"
 
 #include <QFile>
@@ -23,7 +23,9 @@ LoadedDocument makeLoadedDocument(const QString& text)
 {
     LoadedDocument loaded;
     loaded.displayName = QStringLiteral("architecture-test.nc");
-    loaded.text = text;
+    if (!text.isEmpty()) {
+        loaded.chunks.append(text);
+    }
     return loaded;
 }
 
@@ -35,10 +37,22 @@ class ArchitectureTests : public QObject {
 private slots:
     void documentCapacityRejectsOversizedInitialization();
     void sessionHasNoWorkspaceQuotaDependency();
+    void workspaceOwnsBoundedInternalClipboard();
+    void coreHasNoMemoryEstimationApi();
+    void ropeChunkBuildReleasesConsumedSourceText();
     void shrinkingEditAlwaysSucceeds();
     void undoHistoryRemainsCommandCountBounded();
+    void editCommandDoesNotMutateUntilExecuted();
+    void failedCommandLeavesDocumentAndHistoryUnchanged();
+    void failedRedoStaysAvailable();
     void rendererHeaderHasNoBusinessDependencies();
+    void rendererPaintConsumesPreparedRenderFrame();
+    void renderFrameComposerOwnsSemanticConversion();
+    void sessionUsesSnapshotRenderPipeline();
+    void editorViewPublishesFrameBeforeRenderThreadPaint();
     void persistentRopeRemainsAQtSignalFreeStoragePrimitive();
+    void persistentRopeDoesNotCacheViewGeometry();
+    void parserReturnsDetachedDecorations();
     void documentModelOwnsStorageWithoutTextBufferFacade();
     void sessionUsesOneExplicitEditCompletionPath();
     void cursorOwnsSelectionStateUsedByCommands();
@@ -51,13 +65,12 @@ void ArchitectureTests::documentCapacityRejectsOversizedInitialization()
 {
     DocumentModel document;
     LoadedDocument loaded = makeLoadedDocument(QString(
-        static_cast<int>(EditorLimits::MaximumDocumentMemoryBytes
-                         / sizeof(QChar)) + 1,
+        static_cast<int>(EditorLimits::MaximumDocumentQChars) + 1,
         QLatin1Char('A')));
     QString errorMessage;
     QVERIFY(!document.initialize(std::move(loaded), &errorMessage));
     QCOMPARE(document.length(), 0);
-    QVERIFY(errorMessage.contains(QStringLiteral("100 MiB")));
+    QVERIFY(errorMessage.contains(QStringLiteral("48 Mi QChars")));
 }
 
 void ArchitectureTests::sessionHasNoWorkspaceQuotaDependency()
@@ -70,6 +83,60 @@ void ArchitectureTests::sessionHasNoWorkspaceQuotaDependency()
     QVERIFY(!contents.contains("WorkspaceDocumentQuota"));
     QVERIFY(!contents.contains("DocumentQuotaLease"));
     QVERIFY(!contents.contains("reserveDocumentGrowth"));
+}
+
+void ArchitectureTests::workspaceOwnsBoundedInternalClipboard()
+{
+    const QString workspacePath =
+        QFINDTESTDATA("../src/workspace/EditorWorkspace.h");
+    const QString sessionPath =
+        QFINDTESTDATA("../src/session/EditorSession.cpp");
+    QVERIFY(!workspacePath.isEmpty());
+    QVERIFY(!sessionPath.isEmpty());
+
+    QFile workspace(workspacePath);
+    QVERIFY(workspace.open(QIODevice::ReadOnly));
+    const QByteArray workspaceContents = workspace.readAll();
+    QVERIFY(workspaceContents.contains("EditorClipboard m_clipboard"));
+
+    QFile session(sessionPath);
+    QVERIFY(session.open(QIODevice::ReadOnly));
+    const QByteArray sessionContents = session.readAll();
+    QVERIFY(sessionContents.contains("EditorClipboard"));
+    QVERIFY(!sessionContents.contains("QClipboard"));
+    QVERIFY(!sessionContents.contains("QMimeData"));
+    QVERIFY(!sessionContents.contains("TextSliceMimeData"));
+    QVERIFY(!sessionContents.contains("pasteFromClipboard"));
+}
+
+void ArchitectureTests::coreHasNoMemoryEstimationApi()
+{
+    const QStringList paths = {
+        QFINDTESTDATA("../src/document/PersistentRope.h"),
+        QFINDTESTDATA("../src/document/DocumentModel.h"),
+        QFINDTESTDATA("../src/commands/EditCommand.h"),
+        QFINDTESTDATA("../src/commands/UndoManager.h")
+    };
+    for (const QString& path : paths) {
+        QVERIFY2(!path.isEmpty(), "Core header test data was not found");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray contents = file.readAll();
+        QVERIFY2(!contents.contains("estimatedMemoryBytes"),
+                 qPrintable(path));
+        QVERIFY2(!contents.contains("MemoryBytes"), qPrintable(path));
+    }
+}
+
+void ArchitectureTests::ropeChunkBuildReleasesConsumedSourceText()
+{
+    const QString sourcePath =
+        QFINDTESTDATA("../src/document/PersistentRope.cpp");
+    QVERIFY(!sourcePath.isEmpty());
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    const QByteArray contents = source.readAll();
+    QVERIFY(contents.contains("QString().swap(chunk)"));
 }
 
 void ArchitectureTests::shrinkingEditAlwaysSucceeds()
@@ -95,11 +162,96 @@ void ArchitectureTests::undoHistoryRemainsCommandCountBounded()
         SelectionRange after;
         after.anchor = i + 1;
         after.head = i + 1;
-        history.execute(ReplaceCommand::insert(
-                            i, QStringLiteral("\n"), selection, after),
+        history.execute(EditCommand::replace(
+                            document,
+                            i,
+                            0,
+                            QStringLiteral("\n"),
+                            selection,
+                            after),
                         document);
     }
     QCOMPARE(history.undoCommandCount(), EditorLimits::MaximumUndoCommandCount);
+}
+
+void ArchitectureTests::editCommandDoesNotMutateUntilExecuted()
+{
+    DocumentModel document;
+    document.initialize(makeLoadedDocument(QStringLiteral("ABCDE")));
+    SelectionRange before;
+    before.anchor = 1;
+    before.head = 2;
+    SelectionRange after;
+    after.anchor = 2;
+    after.head = 2;
+
+    EditCommand command = EditCommand::replace(
+        document, 1, 1, QStringLiteral("X"), before, after);
+    QCOMPARE(document.allText(), QStringLiteral("ABCDE"));
+
+    UndoManager history;
+    QVERIFY(history.execute(std::move(command), document).applied);
+    QCOMPARE(document.allText(), QStringLiteral("AXCDE"));
+}
+
+void ArchitectureTests::failedCommandLeavesDocumentAndHistoryUnchanged()
+{
+    DocumentModel document;
+    document.initialize(makeLoadedDocument(QStringLiteral("ABCDE")));
+    SelectionRange selection;
+    EditCommand stale = EditCommand::replace(
+        document, 1, 1, QStringLiteral("X"), selection, selection);
+
+    UndoManager externalHistory;
+    QVERIFY(externalHistory.execute(
+        EditCommand::replace(document,
+                             1,
+                             1,
+                             QStringLiteral("Y"),
+                             selection,
+                             selection),
+        document).applied);
+    const int revisionBefore = document.revision();
+
+    UndoManager history;
+    const EditResult result = history.execute(std::move(stale), document);
+    QVERIFY(!result.applied);
+    QCOMPARE(document.allText(), QStringLiteral("AYCDE"));
+    QCOMPARE(document.revision(), revisionBefore);
+    QCOMPARE(history.undoCommandCount(), 0);
+    QCOMPARE(history.redoCommandCount(), 0);
+}
+
+void ArchitectureTests::failedRedoStaysAvailable()
+{
+    DocumentModel document;
+    document.initialize(makeLoadedDocument(QStringLiteral("ABCDE")));
+    SelectionRange selection;
+    UndoManager history;
+    QVERIFY(history.execute(
+        EditCommand::replace(document,
+                             1,
+                             1,
+                             QStringLiteral("X"),
+                             selection,
+                             selection),
+        document).applied);
+    QVERIFY(history.undo(document).applied);
+
+    UndoManager externalHistory;
+    QVERIFY(externalHistory.execute(
+        EditCommand::replace(document,
+                             1,
+                             1,
+                             QStringLiteral("Y"),
+                             selection,
+                             selection),
+        document).applied);
+
+    QVERIFY(!history.redo(document).applied);
+    QCOMPARE(document.allText(), QStringLiteral("AYCDE"));
+    QCOMPARE(history.undoCommandCount(), 0);
+    QCOMPARE(history.redoCommandCount(), 1);
 }
 
 void ArchitectureTests::rendererHeaderHasNoBusinessDependencies()
@@ -111,11 +263,107 @@ void ArchitectureTests::rendererHeaderHasNoBusinessDependencies()
     const QByteArray contents = header.readAll();
     const QList<QByteArray> forbidden = {
         "DocumentModel", "EditorCursor", "SearchState",
-        "HighlightStore", "EditorViewLayout"
+        "HighlightStore", "TextDecorationStore", "EditorSession",
+        "EditorViewLayout", "TextDecoration", "SelectionRange"
     };
     for (const QByteArray& name : forbidden) {
         QVERIFY2(!contents.contains(name), name.constData());
     }
+}
+
+void ArchitectureTests::rendererPaintConsumesPreparedRenderFrame()
+{
+    const QString sourcePath =
+        QFINDTESTDATA("../src/rendering/Renderer.cpp");
+    QVERIFY2(!sourcePath.isEmpty(), "Renderer.cpp test data was not found");
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    const QByteArray contents = source.readAll();
+    const QList<QByteArray> forbidden = {
+        "DocumentModel", "EditorCursor", "SearchState",
+        "TextDecorationStore", "TextDisplay",
+        "new QTextLayout", "QTextLayout layout("
+    };
+    for (const QByteArray& name : forbidden) {
+        QVERIFY2(!contents.contains(name), name.constData());
+    }
+    QVERIFY(contents.contains("drawPreparedLayout"));
+    QVERIFY(contents.contains("paintBackground"));
+    QVERIFY(contents.contains("paintUnderlays"));
+    QVERIFY(contents.contains("paintGutter"));
+    QVERIFY(contents.contains("paintTextLines"));
+    QVERIFY(contents.contains("paintOverlays"));
+    QVERIFY(contents.contains("paintCaret"));
+}
+
+void ArchitectureTests::renderFrameComposerOwnsSemanticConversion()
+{
+    const QString sourcePath =
+        QFINDTESTDATA("../src/rendering/RenderFrame.cpp");
+    QVERIFY2(!sourcePath.isEmpty(), "RenderFrame.cpp test data was not found");
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    const QByteArray contents = source.readAll();
+    const QList<QByteArray> forbidden = {
+        "DocumentModel", "EditorCursor", "SearchState",
+        "TextDecorationStore", "EditorSession"
+    };
+    for (const QByteArray& name : forbidden) {
+        QVERIFY2(!contents.contains(name), name.constData());
+    }
+    QVERIFY(contents.contains("composeRenderFrame"));
+    QVERIFY(contents.contains("layout.rectsForRange"));
+}
+
+void ArchitectureTests::sessionUsesSnapshotRenderPipeline()
+{
+    const QString sourcePath =
+        QFINDTESTDATA("../src/session/EditorSession.cpp");
+    const QString headerPath =
+        QFINDTESTDATA("../src/session/EditorSession.h");
+    QVERIFY(!sourcePath.isEmpty());
+    QVERIFY(!headerPath.isEmpty());
+
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    const QByteArray sourceContents = source.readAll();
+    QVERIFY(sourceContents.contains("prepareLayout"));
+    QVERIFY(sourceContents.contains("composeRenderFrame"));
+    QVERIFY(sourceContents.contains("EditorSession::buildRenderFrame"));
+    QVERIFY(!sourceContents.contains("EditorSession::render"));
+    QVERIFY(!sourceContents.contains("buildRenderContext"));
+    QVERIFY(!sourceContents.contains("RenderContext context"));
+
+    QFile header(headerPath);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    QVERIFY(!header.readAll().contains("buildRenderContext"));
+}
+
+void ArchitectureTests::editorViewPublishesFrameBeforeRenderThreadPaint()
+{
+    const QString sourcePath =
+        QFINDTESTDATA("../src/qmlitems/EditorViewItem.cpp");
+    QVERIFY2(!sourcePath.isEmpty(), "EditorViewItem.cpp test data was not found");
+    QFile source(sourcePath);
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    const QByteArray contents = source.readAll();
+
+    const int paintStart = contents.indexOf(
+        "void EditorViewItem::paint");
+    const int paintEnd = contents.indexOf(
+        "void EditorViewItem::scheduleFrameRefresh", paintStart);
+    QVERIFY(paintStart >= 0);
+    QVERIFY(paintEnd > paintStart);
+    const QByteArray paintBody =
+        contents.mid(paintStart, paintEnd - paintStart);
+    QVERIFY(paintBody.contains("m_publishedFrame"));
+    QVERIFY(paintBody.contains("renderer.paint"));
+    QVERIFY(!paintBody.contains("m_session"));
+    QVERIFY(!paintBody.contains("boundingRect"));
+    QVERIFY(!paintBody.contains("window()"));
+
+    QVERIFY(contents.contains("QQuickPaintedItem::Image"));
+    QVERIFY(contents.contains("m_session->buildRenderFrame"));
 }
 
 void ArchitectureTests::persistentRopeRemainsAQtSignalFreeStoragePrimitive()
@@ -134,6 +382,37 @@ void ArchitectureTests::persistentRopeRemainsAQtSignalFreeStoragePrimitive()
     }
 }
 
+void ArchitectureTests::persistentRopeDoesNotCacheViewGeometry()
+{
+    const QStringList paths = {
+        QFINDTESTDATA("../src/document/PersistentRope.h"),
+        QFINDTESTDATA("../src/document/PersistentRope.cpp")
+    };
+    for (const QString& path : paths) {
+        QVERIFY(!path.isEmpty());
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray contents = file.readAll();
+        QVERIFY2(!contents.contains("DisplayCell"), qPrintable(path));
+        QVERIFY2(!contents.contains("TextDisplay"), qPrintable(path));
+        QVERIFY2(!contents.contains("QFont"), qPrintable(path));
+        QVERIFY2(!contents.contains("QTextLayout"), qPrintable(path));
+    }
+}
+
+void ArchitectureTests::parserReturnsDetachedDecorations()
+{
+    const QString headerPath =
+        QFINDTESTDATA("../src/parsing/ParserService.h");
+    QVERIFY(!headerPath.isEmpty());
+    QFile header(headerPath);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    const QByteArray contents = header.readAll();
+    QVERIFY(contents.contains("QVector<TextDecoration>"));
+    QVERIFY(!contents.contains("TextDecorationStore"));
+    QVERIFY(!contents.contains("QObject"));
+}
+
 void ArchitectureTests::documentModelOwnsStorageWithoutTextBufferFacade()
 {
     const QString headerPath = QFINDTESTDATA("../src/document/DocumentModel.h");
@@ -145,8 +424,9 @@ void ArchitectureTests::documentModelOwnsStorageWithoutTextBufferFacade()
     QVERIFY(contents.contains("PersistentRope m_text"));
     QVERIFY(!contents.contains("PieceTable"));
     QVERIFY(!contents.contains("LineIndex"));
-    QVERIFY(contents.contains("friend class ReplaceCommand"));
-    QVERIFY(contents.contains("friend class MultiReplaceCommand"));
+    QVERIFY(contents.contains("friend class UndoManager"));
+    QVERIFY(contents.contains("applyCommand"));
+    QVERIFY(!contents.contains("replaceWithSlice"));
 }
 
 void ArchitectureTests::sessionUsesOneExplicitEditCompletionPath()
@@ -188,11 +468,11 @@ void ArchitectureTests::searchEngineReturnsDetachedResult()
         PersistentRope::fromText(QStringLiteral("G00 G01 G01")).snapshot();
     request.snapshot.revision = 7;
 
-    const SearchResult result = SearchEngine::search(request);
+    const SearchResult result = SearchEngine::findAll(request);
 
     QCOMPARE(result.requestId, 42);
     QCOMPARE(result.revision, 7);
-    QCOMPARE(result.totalCount, 2);
+    QCOMPARE(result.matches.size(), 2);
     QCOMPARE(result.matches.at(0).offset, 4);
     QCOMPARE(result.matches.at(1).offset, 8);
 }

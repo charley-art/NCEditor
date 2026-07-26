@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QString>
+
 #include <algorithm>
 
 struct SelectionRange {
@@ -25,4 +27,21 @@ struct SelectionRange {
     {
         return head;
     }
+};
+
+struct DocumentChange {
+    int offset = 0;
+    int removedLength = 0;
+    int insertedLength = 0;
+    int firstAffectedLine = 0;
+    int lastAffectedLine = 0;
+    int lineDelta = 0;
+    bool lineStructureChanged = false;
+};
+
+struct EditResult {
+    DocumentChange change;
+    SelectionRange selection;
+    QString errorMessage;
+    bool applied = false;
 };

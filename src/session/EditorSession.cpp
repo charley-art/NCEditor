@@ -1,76 +1,63 @@
 #include "session/EditorSession.h"
 
 #include "async/AsyncTaskService.h"
-#include "clipboard/TextSliceMimeData.h"
+#include "clipboard/EditorClipboard.h"
 #include "commands/EditCommand.h"
-#include "commands/MultiReplaceCommand.h"
-#include "commands/ReplaceCommand.h"
 #include "commands/UndoManager.h"
 #include "cursor/EditorCursor.h"
+#include "decorations/TextDecorationStore.h"
 #include "document/DocumentModel.h"
 #include "editing/EditorLimits.h"
 #include "layout/EditorViewLayout.h"
-#include "parsing/HighlightStore.h"
 #include "parsing/ParserService.h"
-#include "rendering/RenderContext.h"
-#include "rendering/Renderer.h"
+#include "rendering/RenderFrame.h"
 #include "search/SearchEngine.h"
 #include "search/SearchState.h"
 #include "tasks/WorkspaceTaskGate.h"
 
-#include <QClipboard>
-#include <QGuiApplication>
-#include <QMimeData>
-#include <QFontMetricsF>
+#include <QThread>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
 
-#ifdef Q_OS_WIN
-#include <windows.h>
-#endif
-
-namespace {
-
-qint64 nativeClipboardUnicodeBytes()
+EditorSession::EditorSession(AsyncTaskService& async,
+                             WorkspaceTaskGate& taskGate,
+                             EditorClipboard& clipboard,
+                             QObject* parent)
+    : EditorSession(&async, &taskGate, &clipboard, parent)
 {
-#ifdef Q_OS_WIN
-    if (!OpenClipboard(nullptr)) {
-        return -1;
-    }
-    HANDLE handle = GetClipboardData(CF_UNICODETEXT);
-    const qint64 bytes = handle
-        ? static_cast<qint64>(GlobalSize(handle))
-        : 0;
-    CloseClipboard();
-    return bytes;
-#else
-    return -1;
-#endif
 }
 
-}
-
+#ifdef QT_TESTLIB_LIB
 EditorSession::EditorSession(AsyncTaskService* async,
                              QObject* parent,
-                             WorkspaceTaskGate* taskGate)
+                             WorkspaceTaskGate* taskGate,
+                             EditorClipboard* clipboard)
+    : EditorSession(async, taskGate, clipboard, parent)
+{
+}
+#endif
+
+EditorSession::EditorSession(AsyncTaskService* async,
+                             WorkspaceTaskGate* taskGate,
+                             EditorClipboard* clipboard,
+                             QObject* parent)
     : QObject(parent)
     , m_document(new DocumentModel)
     , m_cursor(new EditorCursor(*m_document))
-    , m_viewLayout(new EditorViewLayout(*m_document))
-    , m_renderer(new Renderer)
+    , m_viewConfig(new EditorViewConfig)
+    , m_viewLayout(new EditorViewLayout(
+          *m_document, m_viewConfig->layout))
     , m_undoManager(new UndoManager)
     , m_parserService(new ParserService)
-    , m_highlightStore(new HighlightStore)
+    , m_decorationStore(new TextDecorationStore)
     , m_searchState(new SearchState)
     , m_async(async)
     , m_taskGate(taskGate)
+    , m_clipboard(clipboard)
 {
-    m_parserService->attach(m_document.get());
-    m_parserService->attachStore(m_highlightStore.get());
-
     connect(m_document.get(), &DocumentModel::dirtyChanged,
             this, &EditorSession::dirtyChanged);
 
@@ -82,13 +69,12 @@ EditorSession::EditorSession(AsyncTaskService* async,
         ensureCursorVisible();
         emit repaintRequested();
     });
-    connect(m_parserService.get(), &ParserService::highlightChanged,
-            this, &EditorSession::repaintRequested);
-
     m_searchRefreshTimer.setSingleShot(true);
     m_searchRefreshTimer.setInterval(180);
     connect(&m_searchRefreshTimer, &QTimer::timeout, this, [this]() {
-        startSearch(m_searchState->query());
+        startSearch(m_searchState->query(),
+                    m_refreshPreferredOffset,
+                    m_refreshSelectMatch);
     });
     connect(this, &EditorSession::cursorChanged,
             this, &EditorSession::scrollSummaryChanged);
@@ -154,36 +140,65 @@ void EditorSession::markSaved(int savedRevision, int savedContentStateId)
 const DocumentModel* EditorSession::document() const { return m_document.get(); }
 EditorCursor* EditorSession::cursor() { return m_cursor.get(); }
 const EditorCursor* EditorSession::cursor() const { return m_cursor.get(); }
-Renderer* EditorSession::renderer() { return m_renderer.get(); }
-HighlightStore* EditorSession::highlightStore() { return m_highlightStore.get(); }
-SearchState* EditorSession::searchState() { return m_searchState.get(); }
 #ifdef QT_TESTLIB_LIB
+TextDecorationStore* EditorSession::decorationStore()
+{
+    return m_decorationStore.get();
+}
+SearchState* EditorSession::searchState() { return m_searchState.get(); }
 DocumentModel* EditorSession::mutableDocumentForTests() { return m_document.get(); }
-EditorViewLayout* EditorSession::viewportController() { return m_viewLayout.get(); }
-EditorViewLayout* EditorSession::layoutEngine() { return m_viewLayout.get(); }
+EditorViewLayout* EditorSession::viewLayoutForTests()
+{
+    return m_viewLayout.get();
+}
 bool EditorSession::canUndo() const { return m_undoManager->canUndo(); }
 bool EditorSession::canRedo() const { return m_undoManager->canRedo(); }
 #endif
 
-void EditorSession::render(QPainter* painter,
-                           const QRectF& exposedRect,
-                           qreal devicePixelRatio)
+RenderFrame EditorSession::buildRenderFrame(
+    const QRectF& exposedRect,
+    qreal devicePixelRatio)
 {
-    if (!painter) {
-        return;
-    }
-    prepareVisibleHighlights();
-    const RenderContext context = buildRenderContext(exposedRect, devicePixelRatio);
-    m_renderer->paint(*painter, context);
+    Q_ASSERT_X(
+        QThread::currentThread() == thread(),
+        "EditorSession::buildRenderFrame",
+        "Render frames must be assembled on the EditorSession thread.");
+    const EditorLayoutSnapshot layout =
+        m_viewLayout->prepareLayout(
+            m_preeditText,
+            m_preeditCursor);
+    prepareVisibleHighlights(layout);
+
+    EditorViewState state;
+    state.cursorOffset = m_cursor->position();
+    state.selection = m_cursor->selection();
+    state.decorations =
+        m_decorationStore->decorationsInRange(
+            DecorationSource::Syntax,
+            layout.visibleStartOffset,
+            layout.visibleEndOffset,
+            layout.documentRevision);
+    state.decorations +=
+        m_decorationStore->decorationsInRange(
+            DecorationSource::Search,
+            layout.visibleStartOffset,
+            layout.visibleEndOffset,
+            layout.documentRevision);
+
+    return composeRenderFrame(
+        layout,
+        state,
+        *m_viewConfig,
+        exposedRect,
+        devicePixelRatio);
 }
 
 QRectF EditorSession::inputMethodCursorRect() const
 {
-    QRectF rect = m_viewLayout->cursorRect(m_cursor->position());
-    if (!m_preeditText.isEmpty()) {
-        rect.translate(m_preeditCursor * m_viewLayout->charWidth(), 0.0);
-    }
-    return rect;
+    return m_viewLayout->prepareLayout(
+        m_preeditText,
+        m_preeditCursor).preeditCursorRect(
+            m_cursor->position());
 }
 
 QFont EditorSession::editorFont() const
@@ -191,111 +206,9 @@ QFont EditorSession::editorFont() const
     return m_viewLayout->editorFont();
 }
 
-RenderContext EditorSession::buildRenderContext(const QRectF& exposedRect,
-                                                qreal devicePixelRatio) const
-{
-    RenderContext context;
-    context.exposedRect = exposedRect;
-    context.devicePixelRatio = devicePixelRatio;
-    context.font = m_viewLayout->editorFont();
-    context.lineHeight = m_viewLayout->lineHeight();
-    context.gutterWidth = m_viewLayout->gutterWidth();
-    context.gutterRect = QRectF(0.0, 0.0,
-                                context.gutterWidth,
-                                m_viewLayout->viewportSize().height());
-    context.textClipRect = QRectF(
-        context.gutterWidth,
-        0.0,
-        std::max<qreal>(0.0,
-            m_viewLayout->viewportSize().width() - context.gutterWidth),
-        m_viewLayout->viewportSize().height());
-    const int cursorLine = m_document->lineFromOffset(m_cursor->position());
-    context.currentLineRect = QRectF(
-        0.0,
-        m_viewLayout->lineToY(cursorLine),
-        m_viewLayout->viewportSize().width(),
-        context.lineHeight);
-    context.cursorRect = m_viewLayout->cursorRect(m_cursor->position());
-    context.selectionRects = m_viewLayout->selectionRects(m_cursor->selection());
-
-    const VisibleTextRange visible = m_viewLayout->visibleTextRange();
-    const QFontMetricsF metrics(context.font);
-    context.lines.reserve(std::max(0, visible.lastLine - visible.firstLine + 1));
-    for (int line = visible.firstLine; line <= visible.lastLine; ++line) {
-        RenderLine renderLine;
-        renderLine.lineNumber = line + 1;
-        const qreal y = m_viewLayout->lineToY(line);
-        renderLine.numberRect = QRectF(
-            0.0, y, context.gutterWidth - 10.0, context.lineHeight);
-        const int lineLength = m_document->lineLength(line);
-        if (visible.firstColumn < lineLength && visible.columnCount > 0) {
-            const int take = std::min(
-                visible.columnCount, lineLength - visible.firstColumn);
-            renderLine.text = m_document->lineTextRange(
-                line, visible.firstColumn, take);
-            renderLine.textPosition = QPointF(
-                context.gutterWidth
-                    + visible.firstColumn * m_viewLayout->charWidth()
-                    - m_viewLayout->scrollX(),
-                y + (context.lineHeight - metrics.height()) / 2.0);
-            const QVector<Token>& tokens = m_highlightStore->tokensForVisibleText(
-                line, visible.firstColumn, renderLine.text);
-            const int visibleEnd = visible.firstColumn + renderLine.text.length();
-            renderLine.formats.reserve(tokens.size());
-            for (const Token& token : tokens) {
-                const int start = std::max(token.startColumn, visible.firstColumn);
-                const int end = std::min(token.startColumn + token.length, visibleEnd);
-                if (end <= start) {
-                    continue;
-                }
-                RenderFormatRange format;
-                format.start = start - visible.firstColumn;
-                format.length = end - start;
-                format.color = token.color;
-                renderLine.formats.append(format);
-            }
-        }
-        context.lines.append(std::move(renderLine));
-    }
-
-    if (visible.lastLine >= visible.firstLine) {
-        const int visibleStart = m_document->lineStartOffset(visible.firstLine);
-        const int visibleEnd = m_document->lineEndOffset(visible.lastLine) + 1;
-        const QVector<SearchMatch>& matches = m_searchState->matches();
-        auto it = std::lower_bound(
-            matches.cbegin(), matches.cend(), visibleStart,
-            [](const SearchMatch& match, int offset) {
-                return match.offset + match.length <= offset;
-            });
-        for (; it != matches.cend() && it->offset <= visibleEnd; ++it) {
-            SelectionRange range;
-            range.anchor = it->offset;
-            range.head = it->offset + it->length;
-            const bool current = static_cast<int>(
-                std::distance(matches.cbegin(), it)) == m_searchState->currentIndex();
-            for (const QRectF& rect : m_viewLayout->selectionRects(range)) {
-                context.searchRects.append({ rect, current });
-            }
-        }
-    }
-
-    if (!m_preeditText.isEmpty()) {
-        const QRectF base = m_viewLayout->cursorRect(m_cursor->position());
-        const qreal width = std::max<qreal>(
-            m_viewLayout->charWidth(),
-            m_preeditText.length() * m_viewLayout->charWidth());
-        context.preedit.text = m_preeditText;
-        context.preedit.rect = QRectF(
-            base.x(), base.y() - 2.0, width, context.lineHeight);
-        context.preedit.cursorRect = base.translated(
-            m_preeditCursor * m_viewLayout->charWidth(), 0.0);
-    }
-    return context;
-}
-
 int EditorSession::positionAt(const QPointF& point) const
 {
-    return m_viewLayout->positionAt(point);
+    return m_viewLayout->prepareLayout().offsetAtViewPoint(point);
 }
 
 void EditorSession::setViewportSize(const QSizeF& size)
@@ -313,7 +226,29 @@ void EditorSession::updateVisibleRange()
 
 void EditorSession::prepareVisibleHighlights()
 {
-    m_parserService->prepareVisibleRange(m_viewLayout->visibleTextRange());
+    prepareVisibleHighlights(m_viewLayout->prepareLayout(
+        m_preeditText, m_preeditCursor));
+}
+
+void EditorSession::prepareVisibleHighlights(
+    const EditorLayoutSnapshot& layout)
+{
+    QVector<TextDecoration> syntaxDecorations;
+    for (const PreparedLine& line : layout.lines) {
+        if (line.visibleText.isEmpty()) {
+            continue;
+        }
+        const int textOffset =
+            line.lineStartOffset + line.firstColumn;
+        syntaxDecorations += m_parserService->parseVisibleText(
+            textOffset,
+            line.visibleText);
+    }
+    m_decorationStore->replace(
+        DecorationSource::Syntax,
+        layout.documentRevision,
+        syntaxDecorations);
+    prepareVisibleSearchDecorations(layout);
 }
 
 void EditorSession::insertText(const QString& text)
@@ -325,36 +260,31 @@ void EditorSession::insertText(const QString& text)
     const SelectionRange selection = m_cursor->snapshot().selection;
     const int offset = selection.start();
     const int removedLength = selection.end() - selection.start();
+    if (!EditorLimits::interactiveOperationFits(
+            removedLength, normalized.length())) {
+        emit errorOccurred(QStringLiteral(
+            "Operation exceeds the 524,288 character limit."));
+        return;
+    }
 
     SelectionRange after;
     after.anchor = offset + normalized.length();
     after.head = after.anchor;
-    std::unique_ptr<ReplaceCommand> command;
-    if (removedLength == 0) {
-        command = ReplaceCommand::insert(offset, normalized, selection, after);
-    } else {
-        command = ReplaceCommand::replace(offset,
-                                          removedLength,
-                                          normalized,
-                                          selection,
-                                          after);
+    EditCommand::MergeKind mergeKind = EditCommand::MergeKind::None;
+    if (removedLength == 0
+        && normalized.length() == 1
+        && normalized.at(0) != QLatin1Char('\n')
+        && normalized.at(0) != QLatin1Char('\t')) {
+        mergeKind = EditCommand::MergeKind::Typing;
     }
-    applyCommand(std::move(command));
-}
-
-void EditorSession::insertSlice(const TextSlice& text)
-{
-    if (!m_enabled || text.isEmpty()) {
-        return;
-    }
-    const SelectionRange selection = m_cursor->snapshot().selection;
-    const int offset = selection.start();
-    const int removedLength = selection.end() - selection.start();
-    SelectionRange after;
-    after.anchor = offset + text.length();
-    after.head = after.anchor;
-    applyCommand(ReplaceCommand::replaceSlice(
-        offset, removedLength, text, selection, after));
+    applyCommand(EditCommand::replace(
+        *m_document,
+        offset,
+        removedLength,
+        normalized,
+        selection,
+        after,
+        mergeKind));
 }
 
 void EditorSession::deleteBackward()
@@ -365,17 +295,31 @@ void EditorSession::deleteBackward()
     const SelectionRange selection = m_cursor->snapshot().selection;
     int offset = selection.start();
     int removedLength = selection.end() - selection.start();
+    EditCommand::MergeKind mergeKind = EditCommand::MergeKind::None;
     if (removedLength == 0) {
         if (selection.cursorOffset() <= 0) {
             return;
         }
         offset = selection.cursorOffset() - 1;
         removedLength = 1;
+        mergeKind = EditCommand::MergeKind::Backspace;
     }
     SelectionRange after;
     after.anchor = offset;
     after.head = offset;
-    applyCommand(ReplaceCommand::erase(offset, removedLength, selection, after));
+    if (!EditorLimits::interactiveOperationFits(removedLength, 0)) {
+        emit errorOccurred(QStringLiteral(
+            "Operation exceeds the 524,288 character limit."));
+        return;
+    }
+    applyCommand(EditCommand::replace(
+        *m_document,
+        offset,
+        removedLength,
+        QString(),
+        selection,
+        after,
+        mergeKind));
 }
 
 void EditorSession::deleteForward()
@@ -386,17 +330,31 @@ void EditorSession::deleteForward()
     const SelectionRange selection = m_cursor->snapshot().selection;
     int offset = selection.start();
     int removedLength = selection.end() - selection.start();
+    EditCommand::MergeKind mergeKind = EditCommand::MergeKind::None;
     if (removedLength == 0) {
         if (selection.cursorOffset() >= m_document->length()) {
             return;
         }
         offset = selection.cursorOffset();
         removedLength = 1;
+        mergeKind = EditCommand::MergeKind::DeleteForward;
     }
     SelectionRange after;
     after.anchor = offset;
     after.head = offset;
-    applyCommand(ReplaceCommand::erase(offset, removedLength, selection, after));
+    if (!EditorLimits::interactiveOperationFits(removedLength, 0)) {
+        emit errorOccurred(QStringLiteral(
+            "Operation exceeds the 524,288 character limit."));
+        return;
+    }
+    applyCommand(EditCommand::replace(
+        *m_document,
+        offset,
+        removedLength,
+        QString(),
+        selection,
+        after,
+        mergeKind));
 }
 
 void EditorSession::replaceRange(int offset, int length, const QString& text)
@@ -407,11 +365,23 @@ void EditorSession::replaceRange(int offset, int length, const QString& text)
     offset = std::max(0, std::min(offset, m_document->length()));
     length = std::max(0, std::min(length, m_document->length() - offset));
     const QString normalized = normalizeLineEndings(text);
+    if (!EditorLimits::interactiveOperationFits(
+            length, normalized.length())) {
+        emit errorOccurred(QStringLiteral(
+            "Operation exceeds the 524,288 character limit."));
+        return;
+    }
     const SelectionRange before = m_cursor->snapshot().selection;
     SelectionRange after;
     after.anchor = offset + normalized.length();
     after.head = after.anchor;
-    applyCommand(ReplaceCommand::replace(offset, length, normalized, before, after));
+    applyCommand(EditCommand::replace(
+        *m_document,
+        offset,
+        length,
+        normalized,
+        before,
+        after));
 }
 
 void EditorSession::replaceRanges(const QVector<QPair<int, int>>& ranges,
@@ -434,18 +404,28 @@ void EditorSession::replaceRanges(const QVector<QPair<int, int>>& ranges,
         return;
     }
     const QString normalized = normalizeLineEndings(text);
+    qint64 removedQChars = 0;
+    for (const QPair<int, int>& range : clampedRanges) {
+        removedQChars += range.second;
+    }
+    const qint64 insertedQChars =
+        static_cast<qint64>(normalized.length()) * clampedRanges.size();
+    if (!EditorLimits::interactiveOperationFits(
+            removedQChars, insertedQChars)) {
+        emit errorOccurred(QStringLiteral(
+            "Operation exceeds the 524,288 character limit."));
+        return;
+    }
     const SelectionRange before = m_cursor->snapshot().selection;
     SelectionRange after;
     after.anchor = clampedRanges.first().first + normalized.length();
     after.head = after.anchor;
-    applyCommand(std::unique_ptr<EditCommand>(
-        new MultiReplaceCommand(clampedRanges, normalized, before, after)));
-}
-
-TextSlice EditorSession::selectedSlice() const
-{
-    const SelectionRange selection = m_cursor->selection();
-    return m_document->slice(selection.start(), selection.end() - selection.start());
+    applyCommand(EditCommand::replaceAll(
+        *m_document,
+        clampedRanges,
+        normalized,
+        before,
+        after));
 }
 
 void EditorSession::moveCursorPageUp(bool select)
@@ -474,10 +454,10 @@ void EditorSession::setCursorFromPoint(const QPointF& point, bool select)
                           SelectionMode::Move);
 }
 
-void EditorSession::updateSelectionFromPoint(const QPointF& point)
+bool EditorSession::updateSelectionFromPoint(const QPointF& point)
 {
     if (!m_enabled || !m_multiSelectMode) {
-        return;
+        return false;
     }
     const int anchor = m_cursor->anchor();
     const int requested = positionAt(point);
@@ -486,6 +466,9 @@ void EditorSession::updateSelectionFromPoint(const QPointF& point)
                                 std::min(anchor + maximumSelection,
                                          requested));
     m_cursor->setPosition(target, SelectionMode::Extend);
+    if (target != requested) {
+        return false;
+    }
     constexpr qreal Margin = 28.0;
     qreal dx = 0.0;
     qreal dy = 0.0;
@@ -503,6 +486,7 @@ void EditorSession::updateSelectionFromPoint(const QPointF& point)
     if (dx != 0.0 || dy != 0.0) {
         scrollBy(dx, dy);
     }
+    return true;
 }
 
 void EditorSession::scrollBy(qreal dx, qreal dy)
@@ -604,11 +588,14 @@ QString EditorSession::searchSummary() const
         return m_searchState->isSearching() ? QStringLiteral("搜索中...")
                                             : QStringLiteral("0/0");
     }
-    const QString total = m_searchState->isLimited()
+    const QString total = m_searchState->isTruncated()
         ? QStringLiteral("%1+").arg(m_searchState->count())
         : QString::number(m_searchState->count());
+    const QString current = m_searchState->currentIndex() >= 0
+        ? QString::number(m_searchState->currentIndex() + 1)
+        : QStringLiteral("?");
     return QStringLiteral("%1/%2")
-        .arg(m_searchState->currentIndex() + 1)
+        .arg(current)
         .arg(total);
 }
 
@@ -617,13 +604,14 @@ int EditorSession::maximumSearchQueryLength() const
     return EditorLimits::MaximumSearchQueryLength;
 }
 
-bool EditorSession::canReplaceAll() const
+bool EditorSession::replaceAllAllowed() const
 {
     const int count = m_searchState->count();
     return !m_searchState->isSearching()
         && count > 0
         && count <= MaxReplaceAllMatches
-        && !m_searchState->isLimited();
+        && !m_searchState->isTruncated()
+        && m_searchState->revision() == m_document->revision();
 }
 
 int EditorSession::replaceAllLimit() const { return MaxReplaceAllMatches; }
@@ -637,7 +625,7 @@ QString EditorSession::replaceAllStatus() const
     if (count <= 0) {
         return {};
     }
-    if (count > MaxReplaceAllMatches || m_searchState->isLimited()) {
+    if (count > MaxReplaceAllMatches || m_searchState->isTruncated()) {
         return QStringLiteral("匹配数量超过上限 %1，请使用单个替换。")
             .arg(MaxReplaceAllMatches);
     }
@@ -703,7 +691,7 @@ void EditorSession::copySelection()
     if (!m_enabled) {
         return;
     }
-    copySelectionToClipboard();
+    copySelectionToEditorClipboard();
 }
 
 void EditorSession::cutSelection()
@@ -711,55 +699,25 @@ void EditorSession::cutSelection()
     if (!m_enabled) {
         return;
     }
-    if (copySelectionToClipboard()) {
+    if (copySelectionToEditorClipboard()) {
         deleteSelection();
     }
 }
 
-void EditorSession::pasteText(const QString& text)
+void EditorSession::paste()
 {
-    if (!m_enabled
-        || !EditorLimits::interactiveOperationFits(
-            m_cursor->selectionEnd() - m_cursor->selectionStart(), text.length())) {
-        if (m_enabled) {
-            emit errorOccurred(QStringLiteral("Operation exceeds the 1 MiB limit."));
-        }
+    if (!m_enabled || !m_clipboard || m_clipboard->isEmpty()) {
+        return;
+    }
+    const QString& text = m_clipboard->text();
+    if (!EditorLimits::interactiveOperationFits(
+            m_cursor->selectionEnd() - m_cursor->selectionStart(),
+            text.length())) {
+        emit errorOccurred(
+            QStringLiteral("Operation exceeds the 524,288 character limit."));
         return;
     }
     insertText(text);
-}
-
-void EditorSession::pasteFromClipboard()
-{
-    if (!m_enabled) {
-        return;
-    }
-    QClipboard* clipboard = QGuiApplication::clipboard();
-    if (!clipboard) {
-        return;
-    }
-    const QMimeData* mimeData = clipboard->mimeData();
-    const auto* sliceMimeData = dynamic_cast<const TextSliceMimeData*>(mimeData);
-    if (sliceMimeData) {
-        if (!EditorLimits::interactiveOperationFits(
-                m_cursor->selectionEnd() - m_cursor->selectionStart(),
-                sliceMimeData->textSlice().length())) {
-            emit errorOccurred(QStringLiteral("Paste exceeds the 1 MiB limit."));
-            return;
-        }
-        insertSlice(sliceMimeData->textSlice());
-    } else {
-        const qint64 nativeBytes = nativeClipboardUnicodeBytes();
-#ifdef Q_OS_WIN
-        if (nativeBytes < 0
-            || nativeBytes > EditorLimits::MaximumInteractiveOperationBytes
-                + static_cast<qint64>(sizeof(wchar_t))) {
-            emit errorOccurred(QStringLiteral("Paste exceeds the 1 MiB limit or clipboard size is unavailable."));
-            return;
-        }
-#endif
-        pasteText(clipboard->text());
-    }
 }
 
 void EditorSession::deleteSelection()
@@ -789,10 +747,11 @@ void EditorSession::clearSelection()
         m_cursor->clearSelection();
     }
 }
+
 void EditorSession::findText(const QString& query)
 {
     if (m_enabled || m_searchTaskRunning) {
-        startSearch(query);
+        startSearch(query, m_cursor->position(), true);
     }
 }
 
@@ -803,6 +762,7 @@ void EditorSession::endSearch()
     cancelSearchTask();
     ++m_nextSearchRequestId;
     m_searchState->clearSearch();
+    invalidateVisibleSearchDecorations();
     if (!m_searchTaskRunning) {
         m_searchTaskToken.reset();
     }
@@ -819,18 +779,15 @@ void EditorSession::findNext()
     if (m_searchState->isSearching()) {
         return;
     }
-    if (m_searchState->nextPageAvailable()
-        && m_searchState->hasCurrentMatch()
-        && m_searchState->currentIndex() == m_searchState->storedCount() - 1) {
-        const SearchMatch match = m_searchState->currentMatch();
-        startSearch(m_searchState->query(),
-                    match.offset + std::max(1, match.length));
-        return;
-    }
-    if (m_searchState->next()) {
+    const bool wrapCached = !m_searchState->isTruncated();
+    if (m_searchState->nextCached(wrapCached)) {
         selectSearchMatch();
         emit searchChanged();
         emit repaintRequested();
+        return;
+    }
+    if (m_searchState->isTruncated()) {
+        startDirectionalSearch(SearchDirection::Forward);
     }
 }
 
@@ -842,19 +799,15 @@ void EditorSession::findPrevious()
     if (m_searchState->isSearching()) {
         return;
     }
-    if (m_searchState->previousPageAvailable()
-        && m_searchState->hasCurrentMatch()
-        && m_searchState->currentIndex() == 0) {
-        startSearch(m_searchState->query(),
-                    0,
-                    m_searchState->currentMatch().offset,
-                    true);
-        return;
-    }
-    if (m_searchState->previous()) {
+    const bool wrapCached = !m_searchState->isTruncated();
+    if (m_searchState->previousCached(wrapCached)) {
         selectSearchMatch();
         emit searchChanged();
         emit repaintRequested();
+        return;
+    }
+    if (m_searchState->isTruncated()) {
+        startDirectionalSearch(SearchDirection::Backward);
     }
 }
 
@@ -872,25 +825,22 @@ void EditorSession::replaceCurrent(const QString& query,
         return;
     }
     const SearchMatch match = m_searchState->currentMatch();
-    const bool continueLimitedSearch = m_searchState->isLimited();
-    const QVector<SearchMatch> previousMatches = m_searchState->matches();
-    const int previousCurrentIndex = m_searchState->currentIndex();
+    const TextSnapshot snapshot = m_document->createSearchSnapshot();
+    if (snapshot.revision != m_searchState->revision()
+        || !SearchEngine::matchesAt(snapshot, query, match.offset)) {
+        m_searchState->invalidateResults(m_document->revision());
+        invalidateVisibleSearchDecorations();
+        emit searchChanged();
+        emit repaintRequested();
+        return;
+    }
     const int nextSearchOffset = match.offset + replacement.length();
     const int revisionBefore = m_document->revision();
     replaceRange(match.offset, match.length, replacement);
     if (m_document->revision() == revisionBefore) {
         return;
     }
-    if (continueLimitedSearch) {
-        startSearch(query, nextSearchOffset);
-    } else if (!applyIncrementalSearchReplacement(query,
-                                                   previousMatches,
-                                                   previousCurrentIndex,
-                                                   match.offset,
-                                                   match.length,
-                                                   replacement.length())) {
-        findText(query);
-    }
+    scheduleSearchRefresh(nextSearchOffset, true);
 }
 
 void EditorSession::replaceAll(const QString& query,
@@ -906,7 +856,9 @@ void EditorSession::replaceAll(const QString& query,
     if (m_searchState->isSearching()) {
         return;
     }
-    if (!canReplaceAll()) {
+    if (!replaceAllAllowed()) {
+        emit errorOccurred(QStringLiteral(
+            "Replace all requires a complete, current search result."));
         emit searchChanged();
         emit repaintRequested();
         return;
@@ -917,36 +869,36 @@ void EditorSession::replaceAll(const QString& query,
         ranges.append(qMakePair(match.offset, match.length));
     }
     replaceRanges(ranges, replacement);
-    findText(query);
+    scheduleSearchRefresh(m_cursor->position(), false);
 }
 
-void EditorSession::applyCommand(std::unique_ptr<EditCommand> command)
+void EditorSession::applyCommand(EditCommand command)
 {
-    if (!command || m_shuttingDown || !m_enabled) {
+    if (command.isEmpty() || m_shuttingDown || !m_enabled) {
         return;
     }
-    const EditFootprint footprint = command->footprint(EditDirection::Redo,
-                                                       *m_document);
-    if (!EditorLimits::interactiveOperationFits(footprint.removedLength,
-                                                footprint.insertedLength)) {
-        emit errorOccurred(QStringLiteral("Operation exceeds the 1 MiB limit."));
+    if (command.operationQChars()
+        > EditorLimits::MaximumInteractiveQChars) {
+        emit errorOccurred(
+            QStringLiteral("Operation exceeds the 524,288 character limit."));
         return;
     }
-    EditResult result = m_undoManager->execute(std::move(command), *m_document);
+    EditResult result = m_undoManager->execute(
+        std::move(command), *m_document);
     finishEdit(result);
 }
 
 void EditorSession::applyHistory(EditDirection direction)
 {
     const bool redo = direction == EditDirection::Redo;
-    const EditFootprint footprint = redo
-        ? m_undoManager->nextRedoFootprint(*m_document)
-        : m_undoManager->nextUndoFootprint(*m_document);
+    const qint64 operationQChars = redo
+        ? m_undoManager->nextRedoOperationQChars()
+        : m_undoManager->nextUndoOperationQChars();
     if (!m_enabled
-        || !EditorLimits::interactiveOperationFits(footprint.removedLength,
-                                                   footprint.insertedLength)) {
+        || operationQChars > EditorLimits::MaximumInteractiveQChars) {
         if (m_enabled) {
-            emit errorOccurred(QStringLiteral("History operation exceeds the 1 MiB limit."));
+            emit errorOccurred(QStringLiteral(
+                "History operation exceeds the 524,288 character limit."));
         }
         return;
     }
@@ -963,42 +915,40 @@ void EditorSession::finishEdit(const EditResult& result)
     if (!result.applied) {
         return;
     }
+    m_viewLayout->invalidate(result.change);
     m_cursor->notifyDocumentChanged();
-    if (result.hasSuggestedSelection) {
-        m_cursor->setSelection(result.suggestedSelection);
-    }
-    m_parserService->scheduleParse(result.changes);
+    m_cursor->setSelection(result.selection);
+    m_decorationStore->clear(DecorationSource::Syntax);
     m_pendingSearch.valid = false;
     cancelSearchTask();
     ++m_nextSearchRequestId;
-    m_cachedSearchSnapshot = TextSnapshot();
-    m_cachedSearchSnapshotRevision = -1;
     m_searchState->invalidateResults(m_document->revision());
+    invalidateVisibleSearchDecorations();
     if (!m_searchState->query().isEmpty() && !m_searchState->queryTooLong()) {
-        m_searchRefreshTimer.start();
+        scheduleSearchRefresh(m_cursor->position(), false);
     }
     m_viewLayout->updateVisibleRange();
-    if (result.historyChanged) {
-        emit historyChanged();
-    }
+    emit historyChanged();
     emit loadingChanged();
     emit searchChanged();
     emit scrollChanged();
     emit repaintRequested();
 }
 
-bool EditorSession::copySelectionToClipboard()
+bool EditorSession::copySelectionToEditorClipboard()
 {
-    if (!m_enabled || !hasSelection()) {
+    if (!m_enabled || !m_clipboard || !hasSelection()) {
         return false;
     }
     const qint64 characters = m_cursor->selectionEnd() - m_cursor->selectionStart();
-    if (EditorLimits::utf16Bytes(characters)
-        > EditorLimits::MaximumInteractiveOperationBytes) {
-        emit errorOccurred(QStringLiteral("Copy exceeds the 1 MiB limit."));
+    if (characters > EditorLimits::MaximumClipboardQChars) {
+        emit errorOccurred(
+            QStringLiteral("Copy exceeds the 524,288 character limit."));
         return false;
     }
-    if (setClipboardTextSlice(selectedSlice())) {
+    if (m_clipboard->setText(m_document->text(
+            m_cursor->selectionStart(),
+            static_cast<int>(characters)))) {
         return true;
     }
     emit errorOccurred(QStringLiteral("Unable to copy the selected text."));
@@ -1030,15 +980,15 @@ QString EditorSession::normalizeLineEndings(const QString& text)
 }
 
 void EditorSession::startSearch(const QString& query,
-                                int startOffset,
-                                int endOffset,
-                                bool keepLastMatches)
+                                int preferredOffset,
+                                bool selectMatch)
 {
     m_searchRefreshTimer.stop();
     const int requestId = ++m_nextSearchRequestId;
     const bool queryTooLong = query.length() > EditorLimits::MaximumSearchQueryLength;
     m_searchState->setQueryTooLong(queryTooLong);
     m_searchState->begin(query, requestId, m_document->revision());
+    invalidateVisibleSearchDecorations();
 
     if (query.isEmpty() || queryTooLong) {
         m_pendingSearch.valid = false;
@@ -1054,9 +1004,10 @@ void EditorSession::startSearch(const QString& query,
         m_pendingSearch.query = query;
         m_pendingSearch.requestId = requestId;
         m_pendingSearch.revision = m_document->revision();
-        m_pendingSearch.startOffset = startOffset;
-        m_pendingSearch.endOffset = endOffset;
-        m_pendingSearch.keepLastMatches = keepLastMatches;
+        m_pendingSearch.operation = SearchOperation::Collect;
+        m_pendingSearch.anchorOffset = 0;
+        m_pendingSearch.preferredOffset = preferredOffset;
+        m_pendingSearch.selectMatch = selectMatch;
         m_pendingSearch.valid = true;
         emit loadingChanged();
         emit searchChanged();
@@ -1067,17 +1018,61 @@ void EditorSession::startSearch(const QString& query,
     launchSearch(query,
                  requestId,
                  m_document->revision(),
-                 startOffset,
-                 endOffset,
-                 keepLastMatches);
+                 SearchOperation::Collect,
+                 0,
+                 preferredOffset,
+                 selectMatch);
+}
+
+void EditorSession::startDirectionalSearch(SearchDirection direction)
+{
+    if (m_searchState->query().isEmpty()
+        || m_searchState->queryTooLong()) {
+        return;
+    }
+
+    const int requestId = ++m_nextSearchRequestId;
+    m_searchState->beginNavigation(requestId);
+    const SearchOperation operation =
+        direction == SearchDirection::Forward
+            ? SearchOperation::FindForward
+            : SearchOperation::FindBackward;
+    const SearchMatch current = m_searchState->currentMatch();
+    const int anchorOffset = m_searchState->hasCurrentMatch()
+        ? (direction == SearchDirection::Forward
+               ? current.offset + std::max(1, current.length)
+               : current.offset)
+        : m_cursor->position();
+
+    if (m_searchTaskRunning) {
+        cancelSearchTask();
+        m_pendingSearch.query = m_searchState->query();
+        m_pendingSearch.requestId = requestId;
+        m_pendingSearch.revision = m_document->revision();
+        m_pendingSearch.operation = operation;
+        m_pendingSearch.anchorOffset = anchorOffset;
+        m_pendingSearch.preferredOffset = anchorOffset;
+        m_pendingSearch.selectMatch = true;
+        m_pendingSearch.valid = true;
+        return;
+    }
+
+    launchSearch(m_searchState->query(),
+                 requestId,
+                 m_document->revision(),
+                 operation,
+                 anchorOffset,
+                 anchorOffset,
+                 true);
 }
 
 void EditorSession::launchSearch(const QString& query,
                                  int requestId,
                                  int revision,
-                                 int startOffset,
-                                 int endOffset,
-                                 bool keepLastMatches)
+                                 SearchOperation operation,
+                                 int anchorOffset,
+                                 int preferredOffset,
+                                 bool selectMatch)
 {
     if (m_shuttingDown || revision != m_document->revision()
         || requestId != m_searchState->requestId()) {
@@ -1096,34 +1091,48 @@ void EditorSession::launchSearch(const QString& query,
         m_searchTaskToken = std::make_shared<HeavyTaskToken>(std::move(token));
     }
 
-    if (m_cachedSearchSnapshotRevision != m_document->revision()) {
-        m_cachedSearchSnapshot = m_document->createSearchSnapshot();
-        m_cachedSearchSnapshotRevision = m_document->revision();
-    }
-
     SearchRequest request;
-    request.snapshot = m_cachedSearchSnapshot;
+    request.snapshot = m_document->createSearchSnapshot();
     request.query = query;
     request.requestId = requestId;
     request.maximumStoredMatches = MaxReplaceAllMatches;
-    request.startOffset = std::max(0, std::min(startOffset, m_document->length()));
-    request.endOffset = endOffset < 0
-        ? -1
-        : std::max(0, std::min(endOffset, m_document->length()));
-    request.keepLastMatches = keepLastMatches;
+    request.startOffset = 0;
+    request.endOffset = -1;
     m_searchTaskRunning = true;
+    m_runningSearchOperation = operation;
+    m_runningSearchPreferredOffset = preferredOffset;
+    m_runningSearchSelectMatch = selectMatch;
     m_searchCancelFlag = std::make_shared<std::atomic_bool>(false);
     const auto cancelFlag = m_searchCancelFlag;
     const auto taskRetention = m_searchTaskToken;
     if (!m_async) {
-        handleSearchResult(SearchEngine::search(request, cancelFlag));
+        SearchResult result;
+        if (operation == SearchOperation::Collect) {
+            result = SearchEngine::findAll(request, cancelFlag);
+        } else {
+            const SearchDirection direction =
+                operation == SearchOperation::FindForward
+                    ? SearchDirection::Forward
+                    : SearchDirection::Backward;
+            result = SearchEngine::findOne(
+                request, direction, anchorOffset, true, cancelFlag);
+        }
+        handleSearchResult(result);
         return;
     }
     m_searchTaskId = m_async->submit<SearchResult>(
         QStringLiteral("search"),
-        [request, cancelFlag, taskRetention]() {
+        [request, operation, anchorOffset, cancelFlag, taskRetention]() {
             Q_UNUSED(taskRetention);
-            return SearchEngine::search(request, cancelFlag);
+            if (operation == SearchOperation::Collect) {
+                return SearchEngine::findAll(request, cancelFlag);
+            }
+            const SearchDirection direction =
+                operation == SearchOperation::FindForward
+                    ? SearchDirection::Forward
+                    : SearchDirection::Backward;
+            return SearchEngine::findOne(
+                request, direction, anchorOffset, true, cancelFlag);
         },
         this,
         [this, taskRetention](const SearchResult& result) {
@@ -1144,6 +1153,9 @@ void EditorSession::launchSearch(const QString& query,
 
 void EditorSession::handleSearchResult(const SearchResult& result)
 {
+    const SearchOperation completedOperation = m_runningSearchOperation;
+    const int preferredOffset = m_runningSearchPreferredOffset;
+    const bool selectMatch = m_runningSearchSelectMatch;
     m_searchTaskRunning = false;
     m_searchTaskId = -1;
     m_searchCancelFlag.reset();
@@ -1153,20 +1165,59 @@ void EditorSession::handleSearchResult(const SearchResult& result)
         launchSearch(pending.query,
                      pending.requestId,
                      pending.revision,
-                     pending.startOffset,
-                     pending.endOffset,
-                     pending.keepLastMatches);
+                     pending.operation,
+                     pending.anchorOffset,
+                     pending.preferredOffset,
+                     pending.selectMatch);
         return;
     }
-    const bool applied = result.revision == m_document->revision()
-        && m_searchState->applyResult(result);
-    if (applied) {
+
+    bool applied = false;
+    bool continueForward = false;
+    if (result.revision == m_document->revision()) {
+        if (completedOperation == SearchOperation::Collect) {
+            applied = m_searchState->applyResult(result);
+            if (applied) {
+                const bool selected =
+                    m_searchState->selectFirstAtOrAfter(preferredOffset);
+                if (!selected && m_searchState->isTruncated()) {
+                    continueForward = true;
+                } else if (!selected
+                           && !m_searchState->matches().isEmpty()) {
+                    m_searchState->setCurrentIndex(0);
+                }
+            }
+        } else if (m_searchState->accepts(result)) {
+            m_searchState->setCurrentMatch(
+                result.matches.isEmpty()
+                    ? SearchMatch()
+                    : result.matches.first());
+            applied = true;
+        }
+    }
+    if (applied && selectMatch) {
         selectSearchMatch();
     }
+    invalidateVisibleSearchDecorations();
+    if (continueForward) {
+        const int requestId = ++m_nextSearchRequestId;
+        m_searchState->beginNavigation(requestId);
+        launchSearch(m_searchState->query(),
+                     requestId,
+                     m_document->revision(),
+                     SearchOperation::FindForward,
+                     preferredOffset,
+                     preferredOffset,
+                     selectMatch);
+        return;
+    }
+    if (m_searchTaskToken) {
+        m_searchTaskToken->release();
+    }
+    m_searchTaskToken.reset();
     emit loadingChanged();
     emit searchChanged();
     emit repaintRequested();
-    m_searchTaskToken.reset();
 }
 
 void EditorSession::cancelSearchTask()
@@ -1176,79 +1227,97 @@ void EditorSession::cancelSearchTask()
     }
 }
 
-bool EditorSession::applyIncrementalSearchReplacement(
-    const QString& query,
-    const QVector<SearchMatch>& previousMatches,
-    int previousCurrentIndex,
-    int offset,
-    int removedLength,
-    int replacementLength)
+void EditorSession::scheduleSearchRefresh(
+    int preferredOffset,
+    bool selectMatch)
 {
-    if (query.isEmpty() || previousCurrentIndex < 0
-        || previousCurrentIndex >= previousMatches.size()
-        || removedLength != query.length()) {
-        return false;
-    }
-    const SearchMatch replacedMatch = previousMatches.at(previousCurrentIndex);
-    if (replacedMatch.offset != offset || replacedMatch.length != removedLength) {
-        return false;
+    m_refreshPreferredOffset = std::max(
+        0, std::min(preferredOffset, m_document->length()));
+    m_refreshSelectMatch = selectMatch;
+    m_searchRefreshTimer.start();
+}
+
+void EditorSession::invalidateVisibleSearchDecorations()
+{
+    m_visibleSearchQuery.clear();
+    m_visibleSearchRevision = -1;
+    m_visibleSearchStart = -1;
+    m_visibleSearchEnd = -1;
+    m_decorationStore->clear(DecorationSource::Search);
+}
+
+void EditorSession::prepareVisibleSearchDecorations(
+    const EditorLayoutSnapshot& layout)
+{
+    const QString query = m_searchState->query();
+    if (query.isEmpty() || m_searchState->queryTooLong()
+        || layout.lines.isEmpty()) {
+        invalidateVisibleSearchDecorations();
+        return;
     }
 
-    const int queryLength = query.length();
-    const int newEnd = offset + std::max(0, replacementLength);
-    const int contextStart = std::max(0, offset - queryLength + 1);
-    const qint64 requestedContextEnd = static_cast<qint64>(newEnd)
-        + queryLength - 1;
-    const int contextEnd = static_cast<int>(std::min<qint64>(
-        m_document->length(), requestedContextEnd));
-    const QString context = m_document->text(contextStart,
-                                              std::max(0, contextEnd - contextStart));
-    int localMatch = context.indexOf(query, 0, Qt::CaseInsensitive);
-    while (localMatch >= 0) {
-        const int globalMatch = contextStart + localMatch;
-        if (globalMatch < newEnd && globalMatch + queryLength > offset) {
-            return false;
-        }
-        localMatch = context.indexOf(query, localMatch + 1, Qt::CaseInsensitive);
+    const int margin = std::max(0, query.length() - 1);
+    const int visibleStart = layout.visibleStartOffset;
+    const int visibleEnd = layout.visibleEndOffset;
+    if (m_visibleSearchQuery == query
+        && m_visibleSearchRevision == layout.documentRevision
+        && m_visibleSearchStart == visibleStart
+        && m_visibleSearchEnd == visibleEnd) {
+        return;
     }
 
-    QVector<SearchMatch> updatedMatches;
-    updatedMatches.reserve(std::max(0, previousMatches.size() - 1));
-    const int delta = replacementLength - removedLength;
-    for (int i = 0; i < previousMatches.size(); ++i) {
-        if (i == previousCurrentIndex) {
+    const TextSnapshot snapshot = m_document->createSearchSnapshot();
+    QVector<TextDecoration> decorations;
+    const SearchMatch current = m_searchState->currentMatch();
+    int lastDecorationOffset = -1;
+    int lastDecorationLength = -1;
+    for (const PreparedLine& line : layout.lines) {
+        const int sliceStart =
+            line.lineStartOffset + line.firstColumn;
+        const int sliceEnd =
+            sliceStart + line.visibleText.length();
+        if (sliceEnd <= sliceStart) {
             continue;
         }
-        SearchMatch match = previousMatches.at(i);
-        if (i > previousCurrentIndex) {
-            match.offset += delta;
+        const int searchStart =
+            std::max(0, sliceStart - margin);
+        const int searchEnd = std::min(
+            m_document->length(), sliceEnd + margin);
+        const QVector<SearchMatch> matches =
+            SearchEngine::findInRange(
+                snapshot,
+                query,
+                searchStart,
+                searchEnd,
+                4096);
+        for (const SearchMatch& match : matches) {
+            if (match.offset + match.length <= sliceStart
+                || match.offset >= sliceEnd
+                || (match.offset == lastDecorationOffset
+                    && match.length == lastDecorationLength)) {
+                continue;
+            }
+            TextDecoration decoration;
+            decoration.offset = match.offset;
+            decoration.length = match.length;
+            decoration.kind = m_searchState->hasCurrentMatch()
+                    && current.offset == match.offset
+                    && current.length == match.length
+                ? DecorationKind::CurrentSearchMatch
+                : DecorationKind::SearchMatch;
+            decorations.append(decoration);
+            lastDecorationOffset = match.offset;
+            lastDecorationLength = match.length;
         }
-        updatedMatches.append(match);
     }
-
-    m_searchRefreshTimer.stop();
-    m_pendingSearch.valid = false;
-    cancelSearchTask();
-    const int requestId = ++m_nextSearchRequestId;
-    m_searchState->setQueryTooLong(false);
-    m_searchState->begin(query, requestId, m_document->revision());
-    SearchResult result;
-    result.query = query;
-    result.matches = updatedMatches;
-    result.totalCount = updatedMatches.size();
-    result.revision = m_document->revision();
-    result.requestId = requestId;
-    result.initialIndex = updatedMatches.isEmpty()
-        ? 0
-        : (previousCurrentIndex < updatedMatches.size() ? previousCurrentIndex : 0);
-    const bool applied = m_searchState->applyResult(result);
-    if (applied) {
-        selectSearchMatch();
-        emit loadingChanged();
-        emit searchChanged();
-        emit repaintRequested();
-    }
-    return applied;
+    m_decorationStore->replace(
+        DecorationSource::Search,
+        layout.documentRevision,
+        decorations);
+    m_visibleSearchQuery = query;
+    m_visibleSearchRevision = layout.documentRevision;
+    m_visibleSearchStart = visibleStart;
+    m_visibleSearchEnd = visibleEnd;
 }
 
 void EditorSession::selectSearchMatch()
@@ -1259,4 +1328,5 @@ void EditorSession::selectSearchMatch()
     const SearchMatch match = m_searchState->currentMatch();
     m_cursor->selectRange(match.offset, match.offset + match.length);
     m_viewLayout->updateVisibleRange();
+    invalidateVisibleSearchDecorations();
 }

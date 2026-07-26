@@ -91,7 +91,9 @@ flowchart TD
 ### PersistentRope
 
 - 使用不可变隐式 Treap；每个节点同时是文本叶子和树节点。
-- 目标叶子为 4096 个 `QChar`，最大叶子为 8192 个 `QChar`。
+- 目标叶子为 1024 个 `QChar`，最大叶子为 2048 个 `QChar`，降低交互编辑时复制叶文本的成本。
+- 叶节点缓存换行符的叶内偏移；行号和行首定位在树内聚合导航后使用二分查找，不重复扫描叶文本。
+- 树路径复制复用未修改节点的文本与换行元数据，仅重新计算子树聚合值。
 - 节点聚合子树字符数、换行数、节点数和受管内存估算。
 - 插入、删除和替换通过路径复制返回新根，旧根保持可读。
 - 行号、列号、行首、行尾和区间换行数均从同一棵树计算。
@@ -112,6 +114,8 @@ flowchart TD
 - `EditorViewLayout` 负责视口、滚动、可见行列、坐标转换、光标和矩形几何。
 - `Renderer` 只执行 `paint(QPainter&, const RenderContext&)`。
 - `RenderContext` 只包含当前帧可直接绘制的可见文本和矩形，不包含业务对象指针。
+- 文本按等宽 `QChar` 颜色区间直接绘制，避免滚动时为每一行重复构造 `QTextLayout`。
+- `EditorViewItem` 使用不透明 FBO 绘制目标，减少连续滚动时 CPU 图像上传开销。
 - 二者均不能修改正文或 Cursor。
 
 ### SearchEngine 与 SearchState

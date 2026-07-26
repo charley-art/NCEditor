@@ -1,19 +1,89 @@
 #pragma once
 
-#include "layout/VisibleTextRange.h"
-#include "state/SelectionRange.h"
+#include "editing/EditTypes.h"
 
 #include <QFont>
+#include <QHash>
+#include <QList>
 #include <QPointF>
 #include <QRectF>
 #include <QSizeF>
+#include <QString>
 #include <QVector>
 
+#include <memory>
+
 class TextDocumentReader;
+class QTextLayout;
+
+struct TextLayoutOptions {
+    TextLayoutOptions();
+
+    QFont font;
+    qreal minimumLineHeight = 20.0;
+    qreal verticalPadding = 4.0;
+    qreal horizontalTrailingSpace = 24.0;
+    int horizontalOverscanColumns = 2;
+    int maximumCachedLineCount = 256;
+    int maximumCachedQChars = 2 * 1024 * 1024;
+    int maximumShapedLineQChars = 65536;
+};
+
+struct PreparedLine {
+    int lineNumber = 0;
+    int lineStartOffset = 0;
+    int lineLength = 0;
+    int firstColumn = 0;
+    int layoutFirstColumn = 0;
+    bool hasLineBreak = false;
+    bool ascii = true;
+    QString text;
+    QString visibleText;
+    QRectF numberRect;
+    QPointF textPosition;
+    QPointF fullTextPosition;
+    qreal width = 0.0;
+    std::shared_ptr<QTextLayout> textLayout;
+};
+
+struct PreparedInlineText {
+    QString text;
+    bool ascii = true;
+    qreal width = 0.0;
+    qreal cursorAdvance = 0.0;
+    std::shared_ptr<QTextLayout> textLayout;
+};
+
+struct EditorLayoutSnapshot {
+    int documentRevision = -1;
+    int documentLength = 0;
+    int firstVisibleLine = 0;
+    int lastVisibleLine = -1;
+    int visibleStartOffset = 0;
+    int visibleEndOffset = 0;
+    qreal lineHeight = 20.0;
+    qreal charWidth = 8.0;
+    qreal gutterWidth = 0.0;
+    qreal scrollX = 0.0;
+    qreal scrollY = 0.0;
+    QSizeF viewportSize;
+    QFont font;
+    QVector<PreparedLine> lines;
+    PreparedInlineText preedit;
+
+    QRectF cursorRect(int offset) const;
+    QRectF preeditCursorRect(int offset) const;
+    QVector<QRectF> rectsForRange(const SelectionRange& selection) const;
+    int offsetAtViewPoint(const QPointF& point) const;
+    const PreparedLine* lineForOffset(int offset) const;
+    const PreparedLine* lineAt(int lineNumber) const;
+};
 
 class EditorViewLayout {
 public:
-    explicit EditorViewLayout(const TextDocumentReader& document);
+    explicit EditorViewLayout(
+        const TextDocumentReader& document,
+        const TextLayoutOptions& options = TextLayoutOptions());
 
     QFont editorFont() const;
     qreal lineHeight() const;
@@ -24,7 +94,6 @@ public:
     qreal scrollY() const;
     int firstVisibleLine() const;
     int lastVisibleLine() const;
-    VisibleTextRange visibleTextRange() const;
 
     bool setViewportSize(const QSizeF& size, int anchorOffset = 0);
     void reset();
@@ -40,34 +109,45 @@ public:
     bool setVerticalPosition(qreal position, int anchorOffset);
     bool setHorizontalPosition(qreal position, int anchorOffset);
 
-    qreal lineToY(int line) const;
-    int yToLine(qreal y) const;
-    QRectF cursorRect(int offset) const;
-    int positionAt(const QPointF& point) const;
-    QVector<QRectF> selectionRects(const SelectionRange& selection) const;
+    EditorLayoutSnapshot prepareLayout(
+        const QString& preeditText = QString(),
+        int preeditCursor = 0) const;
+    void invalidate(const DocumentChange& change);
+
     qreal contentWidth(int anchorOffset) const;
 
 #ifdef QT_TESTLIB_LIB
+    int cachedLineCountForTests() const { return m_lineCache.size(); }
+    int preparedLineCountForTests() const { return m_preparedLineCount; }
     qreal gutterWidth(const TextDocumentReader&) const { return gutterWidth(); }
-    QRectF cursorRect(int offset,
-                      const TextDocumentReader&,
-                      const EditorViewLayout&) const { return cursorRect(offset); }
-    int positionAt(const QPointF& point,
-                   const TextDocumentReader&,
-                   const EditorViewLayout&) const { return positionAt(point); }
-    QVector<QRectF> selectionRects(const SelectionRange& selection,
-                                   const TextDocumentReader&,
-                                   const EditorViewLayout&) const {
-        return selectionRects(selection);
-    }
 #endif
 
 private:
     qreal maximumScrollY() const;
     qreal maximumScrollX(int anchorOffset) const;
     static qreal clampUnit(qreal value);
+    struct CachedLine;
+    std::shared_ptr<CachedLine> cachedLine(int line) const;
+    void touchCacheLine(int line) const;
+    void trimLineCache() const;
+    void clearLineCache();
+    qreal lineToY(int line) const;
+    QRectF cursorRectForOffset(int offset) const;
+    qreal xForOffset(int offset) const;
+    qreal advanceToColumn(
+        const std::shared_ptr<CachedLine>& line,
+        int column) const;
+    int columnAtX(
+        const std::shared_ptr<CachedLine>& line,
+        qreal x) const;
+    qreal lineAdvanceToColumn(int line, int column) const;
+    qreal lineWidth(int line) const;
+    PreparedInlineText prepareInlineText(
+        const QString& text, int cursorPosition) const;
+    static bool isAsciiText(const QString& text);
 
     const TextDocumentReader& m_document;
+    TextLayoutOptions m_options;
     QFont m_font;
     qreal m_charWidth = 1.0;
     qreal m_lineHeight = 20.0;
@@ -76,4 +156,10 @@ private:
     QSizeF m_viewportSize;
     int m_firstVisibleLine = 0;
     int m_lastVisibleLine = 0;
+    mutable QHash<int, std::shared_ptr<CachedLine>> m_lineCache;
+    mutable QList<int> m_lineCacheLru;
+    mutable qint64 m_cachedQChars = 0;
+    mutable qreal m_knownContentWidth = 0.0;
+    mutable int m_preparedLineCount = 0;
+
 };

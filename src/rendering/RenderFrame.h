@@ -1,11 +1,19 @@
 #pragma once
 
+#include "decorations/TextDecoration.h"
+#include "editing/EditTypes.h"
+#include "layout/EditorViewLayout.h"
+
 #include <QColor>
 #include <QFont>
 #include <QPointF>
 #include <QRectF>
 #include <QString>
 #include <QVector>
+
+#include <memory>
+
+class QTextLayout;
 
 struct RenderFormatRange {
     int start = 0;
@@ -17,8 +25,12 @@ struct RenderLine {
     int lineNumber = 0;
     QRectF numberRect;
     QPointF textPosition;
+    QPointF layoutPosition;
     QString text;
     QVector<RenderFormatRange> formats;
+    bool ascii = true;
+    int layoutFirstColumn = 0;
+    std::shared_ptr<QTextLayout> textLayout;
 };
 
 struct RenderSearchRect {
@@ -30,6 +42,8 @@ struct RenderPreedit {
     QString text;
     QRectF rect;
     QRectF cursorRect;
+    bool ascii = true;
+    std::shared_ptr<QTextLayout> textLayout;
 };
 
 struct RenderTheme {
@@ -38,6 +52,10 @@ struct RenderTheme {
     QColor gutterText = QColor(104, 113, 129);
     QColor gutterDivider = QColor(37, 47, 66);
     QColor text = QColor(235, 240, 247);
+    QColor syntaxCommand = QColor(100, 217, 255);
+    QColor syntaxAddress = QColor(145, 199, 255);
+    QColor syntaxNumber = QColor(202, 255, 166);
+    QColor syntaxComment = QColor(122, 196, 143);
     QColor currentLine = QColor(0, 78, 54);
     QColor selection = QColor(40, 92, 143, 170);
     QColor search = QColor(116, 86, 20, 150);
@@ -48,7 +66,7 @@ struct RenderTheme {
     QColor preeditUnderline = QColor(100, 217, 255);
 };
 
-struct RenderContext {
+struct RenderFrame {
     QRectF exposedRect;
     QRectF textClipRect;
     QRectF gutterRect;
@@ -61,6 +79,26 @@ struct RenderContext {
     RenderPreedit preedit;
     RenderTheme theme;
     qreal lineHeight = 20.0;
+    qreal charWidth = 8.0;
     qreal gutterWidth = 0.0;
     qreal devicePixelRatio = 1.0;
 };
+
+struct EditorViewState {
+    int cursorOffset = 0;
+    SelectionRange selection;
+    QVector<TextDecoration> decorations;
+};
+
+struct EditorViewConfig {
+    TextLayoutOptions layout;
+    RenderTheme theme;
+};
+
+RenderFrame composeRenderFrame(
+    const EditorLayoutSnapshot& layout,
+    const EditorViewState& state,
+    const EditorViewConfig& config,
+    const QRectF& exposedRect,
+    qreal devicePixelRatio);
+

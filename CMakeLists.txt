@@ -7,10 +7,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Concurrent)
+find_package(Qt5 REQUIRED COMPONENTS
+    Core Gui Qml Quick QuickControls2 Concurrent Test)
 
-set(SOURCES
-    src/main.cpp
+set(CORE_SOURCES
     src/workspace/EditorWorkspace.cpp
     src/session/EditorSession.cpp
     src/qmlitems/EditorViewItem.cpp
@@ -21,56 +21,49 @@ set(SOURCES
     src/cursor/EditorCursor.cpp
     src/editing/EditorLimits.cpp
     src/tasks/WorkspaceTaskGate.cpp
-    src/clipboard/TextSliceMimeData.cpp
+    src/clipboard/EditorClipboard.cpp
+    src/commands/EditCommand.cpp
     src/commands/UndoManager.cpp
     src/layout/EditorViewLayout.cpp
+    src/rendering/RenderFrame.cpp
     src/rendering/Renderer.cpp
+    src/decorations/TextDecorationStore.cpp
     src/parsing/ParserService.cpp
-    src/parsing/HighlightStore.cpp
     src/search/SearchEngine.cpp
     src/search/SearchState.cpp
 )
 
-set(HEADERS
+set(CORE_HEADERS
     src/workspace/EditorWorkspace.h
     src/session/EditorSession.h
     src/qmlitems/EditorViewItem.h
     src/io/DocumentIO.h
-    src/io/LoadedDocument.h
-    src/io/LoadResult.h
-    src/io/SaveResult.h
-    src/io/TextSnapshot.h
+    src/io/DocumentTransfer.h
     src/async/AsyncTaskService.h
     src/document/DocumentModel.h
     src/document/PersistentRope.h
-    src/document/TextSlice.h
     src/document/TextDocumentReader.h
-    src/document/ChangeSet.h
     src/cursor/EditorCursor.h
-    src/editing/EditResult.h
+    src/editing/EditTypes.h
     src/editing/EditorLimits.h
     src/tasks/WorkspaceTaskGate.h
-    src/state/SelectionRange.h
-    src/clipboard/TextSliceMimeData.h
+    src/clipboard/EditorClipboard.h
     src/commands/EditCommand.h
-    src/commands/ReplaceCommand.h
-    src/commands/MultiReplaceCommand.h
     src/commands/UndoManager.h
     src/layout/EditorViewLayout.h
-    src/layout/VisibleTextRange.h
+    src/rendering/RenderFrame.h
     src/rendering/Renderer.h
-    src/rendering/RenderContext.h
+    src/decorations/TextDecoration.h
+    src/decorations/TextDecorationStore.h
     src/parsing/ParserService.h
-    src/parsing/HighlightStore.h
-    src/parsing/Token.h
     src/search/SearchEngine.h
     src/search/SearchState.h
-    src/search/SearchTypes.h
 )
 
 add_executable(BigNCFileEditor
-    ${SOURCES}
-    ${HEADERS}
+    src/main.cpp
+    ${CORE_SOURCES}
+    ${CORE_HEADERS}
     qml.qrc
 )
 
@@ -83,4 +76,30 @@ target_link_libraries(BigNCFileEditor PRIVATE
     Qt5::Quick
     Qt5::QuickControls2
     Qt5::Concurrent
+)
+
+enable_testing()
+
+add_executable(editor_core_tests
+    ${CORE_SOURCES}
+    ${CORE_HEADERS}
+    tests/tst_editorcore.cpp
+    tests/tst_architecture.cpp
+)
+
+target_include_directories(editor_core_tests PRIVATE src)
+
+target_link_libraries(editor_core_tests PRIVATE
+    Qt5::Core
+    Qt5::Gui
+    Qt5::Qml
+    Qt5::Quick
+    Qt5::QuickControls2
+    Qt5::Concurrent
+    Qt5::Test
+)
+
+add_test(NAME editor_core_tests COMMAND editor_core_tests)
+set_tests_properties(editor_core_tests PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )

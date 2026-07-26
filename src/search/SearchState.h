@@ -1,12 +1,14 @@
 #pragma once
 
-#include "search/SearchTypes.h"
+#include "search/SearchEngine.h"
 
 class SearchState {
 public:
     void begin(const QString& query, int requestId, int revision);
+    void beginNavigation(int requestId);
     void clearSearch();
     void invalidateResults(int revision);
+    bool accepts(const SearchResult& result) const;
     bool applyResult(const SearchResult& result);
 
     QString query() const;
@@ -19,34 +21,27 @@ public:
     void clearResults();
     const QVector<SearchMatch>& matches() const;
     int count() const;
-    int storedCount() const;
-    bool isLimited() const;
-    bool previousPageAvailable() const;
-    bool nextPageAvailable() const;
+    bool isTruncated() const;
     int currentIndex() const;
     SearchMatch currentMatch() const;
     bool hasCurrentMatch() const;
     void setCurrentIndex(int index);
-    bool next();
-    bool previous();
+    void setCurrentMatch(const SearchMatch& match);
+    bool selectFirstAtOrAfter(int offset);
+    bool nextCached(bool wrap);
+    bool previousCached(bool wrap);
 
 private:
-    void setMatches(const QVector<SearchMatch>& matches,
-                    int totalCount,
-                    bool limited,
-                    bool previousPageAvailable,
-                    bool nextPageAvailable,
-                    int initialIndex);
+    int indexOfMatch(const SearchMatch& match) const;
 
     QString m_query;
     QVector<SearchMatch> m_matches;
+    SearchMatch m_currentMatch;
     int m_requestId = 0;
     int m_revision = -1;
-    int m_totalCount = 0;
     int m_currentIndex = -1;
+    bool m_hasCurrentMatch = false;
     bool m_searching = false;
     bool m_queryTooLong = false;
-    bool m_limited = false;
-    bool m_previousPageAvailable = false;
-    bool m_nextPageAvailable = false;
+    bool m_truncated = false;
 };

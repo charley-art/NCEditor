@@ -2,14 +2,20 @@
 
 #include "cursor/EditorCursor.h"
 #include "document/DocumentModel.h"
+#include "rendering/RenderFrame.h"
+#include "rendering/Renderer.h"
 #include "session/EditorSession.h"
 
 #include <QFont>
+#include <QGuiApplication>
+#include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QMutexLocker>
 #include <QPainter>
 #include <QQuickWindow>
+#include <QThread>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -22,6 +28,8 @@ EditorViewItem::EditorViewItem(QQuickItem* parent)
     setAcceptHoverEvents(true);
     setFlag(QQuickItem::ItemAcceptsInputMethod, true);
     setAntialiasing(false);
+    setOpaquePainting(true);
+    setRenderTarget(QQuickPaintedItem::Image);
     m_longPressTimer.setSingleShot(true);
     m_longPressTimer.setInterval(650);
     connect(&m_longPressTimer, &QTimer::timeout, this, [this]() {
@@ -34,7 +42,9 @@ EditorViewItem::EditorViewItem(QQuickItem* parent)
             m_autoScrollTimer.stop();
             return;
         }
-        m_session->updateSelectionFromPoint(m_lastDragPoint);
+        if (!m_session->updateSelectionFromPoint(m_lastDragPoint)) {
+            m_autoScrollTimer.stop();
+        }
     });
 }
 
@@ -59,27 +69,87 @@ void EditorViewItem::setSession(QObject* sessionObject)
     m_session = session;
 
     if (m_session) {
-        connect(m_session, &EditorSession::repaintRequested, this, [this]() { update(); });
-        connect(m_session, &EditorSession::cursorChanged, this, [this]() { update(); });
-        connect(m_session, &EditorSession::selectionChanged, this, [this]() { update(); });
-        connect(m_session, &EditorSession::scrollChanged, this, [this]() { update(); });
+        connect(m_session, &EditorSession::repaintRequested,
+                this, &EditorViewItem::scheduleFrameRefresh);
+        connect(m_session, &EditorSession::cursorChanged, this, [this]() {
+            scheduleFrameRefresh();
+            QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
+        });
+        connect(m_session, &EditorSession::selectionChanged,
+                this, &EditorViewItem::scheduleFrameRefresh);
+        connect(m_session, &EditorSession::scrollChanged, this, [this]() {
+            scheduleFrameRefresh();
+            QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
+        });
+        connect(m_session, &QObject::destroyed, this, [this]() {
+            m_session = nullptr;
+            m_autoScrollTimer.stop();
+            m_dragSelecting = false;
+            scheduleFrameRefresh();
+            emit sessionChanged();
+        });
         m_session->setViewportSize(boundingRect().size());
     }
 
     emit sessionChanged();
-    update();
+    refreshFrame();
 }
 
 void EditorViewItem::paint(QPainter* painter)
 {
-    if (!m_session) {
-        painter->fillRect(boundingRect(), QColor(250, 251, 252));
+    std::shared_ptr<const RenderFrame> frame;
+    {
+        QMutexLocker locker(&m_frameMutex);
+        frame = m_publishedFrame;
+    }
+    if (!frame) {
+        painter->fillRect(
+            painter->viewport(), QColor(250, 251, 252));
         return;
     }
 
-    m_session->render(painter,
-                      boundingRect(),
-                      window() ? window()->devicePixelRatio() : 1.0);
+    Renderer renderer;
+    renderer.paint(*painter, *frame);
+}
+
+void EditorViewItem::scheduleFrameRefresh()
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    if (m_frameRefreshPending) {
+        return;
+    }
+    m_frameRefreshPending = true;
+    QTimer::singleShot(0, this, [this]() {
+        refreshFrame();
+    });
+}
+
+void EditorViewItem::refreshFrame()
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    m_frameRefreshPending = false;
+    if (!m_session) {
+        publishFrame(std::shared_ptr<const RenderFrame>());
+        update();
+        return;
+    }
+
+    const QRectF exposedRect(
+        QPointF(0.0, 0.0), boundingRect().size());
+    const qreal devicePixelRatio =
+        window() ? window()->devicePixelRatio() : 1.0;
+    const std::shared_ptr<const RenderFrame> frame(
+        new RenderFrame(m_session->buildRenderFrame(
+            exposedRect, devicePixelRatio)));
+    publishFrame(frame);
+    update();
+}
+
+void EditorViewItem::publishFrame(
+    const std::shared_ptr<const RenderFrame>& frame)
+{
+    QMutexLocker locker(&m_frameMutex);
+    m_publishedFrame = frame;
 }
 
 void EditorViewItem::keyPressEvent(QKeyEvent* event)
@@ -246,12 +316,17 @@ void EditorViewItem::inputMethodEvent(QInputMethodEvent* event)
             break;
         }
     }
-    m_session->setPreeditText(event->preeditString(), preeditCursor);
     if (!event->commitString().isEmpty() || event->replacementLength() > 0) {
         m_session->commitInputMethodText(event->commitString(),
                                          event->replacementStart(),
                                          event->replacementLength());
     }
+    m_session->setPreeditText(event->preeditString(), preeditCursor);
+    QGuiApplication::inputMethod()->update(
+        Qt::ImCursorRectangle
+        | Qt::ImCursorPosition
+        | Qt::ImAnchorPosition
+        | Qt::ImSurroundingText);
     event->accept();
 }
 
@@ -314,5 +389,5 @@ void EditorViewItem::geometryChanged(const QRectF& newGeometry, const QRectF& ol
     }
 
     m_session->setViewportSize(newGeometry.size());
-    update();
+    scheduleFrameRefresh();
 }

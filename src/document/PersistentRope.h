@@ -1,11 +1,8 @@
 #pragma once
 
-#include "document/TextSlice.h"
-
 #include <QString>
 #include <QVector>
 
-#include <cstddef>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -23,8 +20,6 @@ public:
         int length() const;
         int lineCount() const;
         QString text(int offset, int length) const;
-        TextSlice slice(int offset, int length,
-                        bool includeLineStarts = true) const;
         void forEachChunk(
             const std::function<void(int offset, const QString& text)>& visitor) const;
 
@@ -47,8 +42,6 @@ public:
     bool isEmpty() const;
     QString allText() const;
     QString text(int offset, int length) const;
-    TextSlice slice(int offset, int length,
-                    bool includeLineStarts = true) const;
     QChar charAt(int offset) const;
 
     int lineFromOffset(int offset) const;
@@ -61,15 +54,10 @@ public:
 
     PersistentRope replaced(int offset, int length,
                             const QString& insertedText) const;
-    PersistentRope replacedWithSlice(int offset, int length,
-                                     const TextSlice& insertedText) const;
-
     Snapshot snapshot() const;
     void forEachChunk(
         const std::function<void(int offset, const QString& text)>& visitor) const;
 
-    std::size_t estimatedMemoryBytes() const;
-    std::size_t storedTextBytes() const;
     int nodeCount() const;
 
 #ifdef QT_TESTLIB_LIB
@@ -83,17 +71,19 @@ private:
              quint32 priorityValue,
              NodePtr leftValue,
              NodePtr rightValue);
+        Node(const Node& source,
+             NodePtr leftValue,
+             NodePtr rightValue);
 
         QString text;
         quint32 priority = 0;
         NodePtr left;
         NodePtr right;
+        QVector<int> lineBreakOffsets;
         int ownLineBreaks = 0;
         int subtreeLength = 0;
         int subtreeLineBreaks = 0;
         int subtreeNodeCount = 1;
-        std::size_t subtreeMemoryBytes = 0;
-        std::size_t subtreeTextBytes = 0;
     };
 
     struct PopResult {
@@ -104,20 +94,21 @@ private:
 
     explicit PersistentRope(NodePtr root, quint32 priorityState);
 
-    static constexpr int TargetLeafQChars = 4096;
-    static constexpr int MaximumLeafQChars = 8192;
+    static constexpr int TargetLeafQChars = 1024;
+    static constexpr int MaximumLeafQChars = 2048;
 
     static int nodeLength(const NodePtr& node);
     static int nodeLineBreaks(const NodePtr& node);
     static int nodeCount(const NodePtr& node);
-    static std::size_t nodeMemoryBytes(const NodePtr& node);
-    static std::size_t nodeTextBytes(const NodePtr& node);
     static int countLineBreaks(const QString& text, int start, int length);
 
     static NodePtr makeNode(QString text,
                             quint32 priority,
                             NodePtr left = {},
                             NodePtr right = {});
+    static NodePtr rebuildNode(const NodePtr& source,
+                               NodePtr left,
+                               NodePtr right);
     static NodePtr mergeTrees(const NodePtr& left, const NodePtr& right);
     static std::pair<NodePtr, NodePtr> splitTree(const NodePtr& tree, int offset);
     static const Node* leftmostNode(const NodePtr& tree);
@@ -127,6 +118,11 @@ private:
     static NodePtr joinNormalized(const NodePtr& left,
                                   const NodePtr& right,
                                   quint32& priorityState);
+    static NodePtr replaceInsideSingleNode(const NodePtr& tree,
+                                           int offset,
+                                           int length,
+                                           const QString& insertedText,
+                                           bool* replaced);
     static NodePtr buildText(const QString& text, quint32& priorityState);
     static NodePtr buildChunks(const QVector<QString>& chunks,
                                quint32& priorityState);
@@ -151,8 +147,6 @@ private:
     static int lineStartOffset(const NodePtr& root, int line);
     static int lineBreakCount(const NodePtr& root, int offset, int length);
     static QString text(const NodePtr& root, int offset, int length);
-    static TextSlice slice(const NodePtr& root, int offset, int length,
-                           bool includeLineStarts);
     static int clampOffset(const NodePtr& root, int offset);
     static quint32 nextPriority(quint32& state);
 
@@ -161,9 +155,7 @@ private:
     static bool invariantsHold(const NodePtr& node,
                                int* length,
                                int* lineBreaks,
-                               int* count,
-                               std::size_t* memoryBytes,
-                               std::size_t* textBytes);
+                               int* count);
 #endif
 
     NodePtr m_root;

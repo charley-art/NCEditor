@@ -1,37 +1,35 @@
 #pragma once
 
 #include "commands/EditCommand.h"
+#include "editing/EditTypes.h"
 
 #include <deque>
-#include <cstddef>
-#include <memory>
 
 class DocumentModel;
 
 class UndoManager {
 public:
-    EditResult execute(std::unique_ptr<EditCommand> command, DocumentModel& document);
+    EditResult execute(EditCommand command, DocumentModel& document);
     bool canUndo() const;
     bool canRedo() const;
     EditResult undo(DocumentModel& document);
     EditResult redo(DocumentModel& document);
-    EditFootprint nextUndoFootprint(const DocumentModel& document) const;
-    EditFootprint nextRedoFootprint(const DocumentModel& document) const;
+    qint64 nextUndoOperationQChars() const;
+    qint64 nextRedoOperationQChars() const;
     void clear();
-    std::size_t undoMemoryBytes() const;
-    std::size_t redoMemoryBytes() const;
     int undoCommandCount() const;
     int redoCommandCount() const;
 
 private:
-    void push(std::unique_ptr<EditCommand> command);
-    static std::size_t commandMemory(const std::unique_ptr<EditCommand>& command);
+    static EditResult apply(EditCommand& command,
+                            EditDirection direction,
+                            int targetContentStateId,
+                            DocumentModel& document);
+    void push(EditCommand command);
     void clearRedoStack();
     void trimUndoStackToCommandLimit();
 
 private:
-    std::deque<std::unique_ptr<EditCommand>> m_undoStack;
-    std::deque<std::unique_ptr<EditCommand>> m_redoStack;
-    std::size_t m_undoMemoryBytes = 0;
-    std::size_t m_redoMemoryBytes = 0;
+    std::deque<EditCommand> m_undoStack;
+    std::deque<EditCommand> m_redoStack;
 };

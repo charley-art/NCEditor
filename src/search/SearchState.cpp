@@ -2,13 +2,22 @@
 
 #include <algorithm>
 
-void SearchState::begin(const QString& query, int requestId, int revision)
+void SearchState::begin(
+    const QString& query,
+    int requestId,
+    int revision)
 {
     m_query = query;
     m_requestId = requestId;
     m_revision = revision;
     m_searching = !query.isEmpty() && !m_queryTooLong;
     clearResults();
+}
+
+void SearchState::beginNavigation(int requestId)
+{
+    m_requestId = requestId;
+    m_searching = !m_query.isEmpty() && !m_queryTooLong;
 }
 
 void SearchState::clearSearch()
@@ -27,19 +36,24 @@ void SearchState::invalidateResults(int revision)
     m_searching = false;
 }
 
+bool SearchState::accepts(const SearchResult& result) const
+{
+    return !result.canceled
+        && result.requestId == m_requestId
+        && result.revision == m_revision
+        && result.query == m_query;
+}
+
 bool SearchState::applyResult(const SearchResult& result)
 {
-    if (result.canceled || result.requestId != m_requestId
-        || result.revision != m_revision || result.query != m_query) {
+    if (!accepts(result)) {
         return false;
     }
-    setMatches(result.matches,
-               result.totalCount,
-               result.limited,
-               result.previousPageAvailable,
-               result.nextPageAvailable,
-               result.initialIndex);
+    m_matches = result.matches;
+    m_truncated = result.truncated;
     m_searching = false;
+    m_currentIndex = -1;
+    m_hasCurrentMatch = false;
     return true;
 }
 
@@ -53,71 +67,137 @@ void SearchState::setQueryTooLong(bool tooLong) { m_queryTooLong = tooLong; }
 void SearchState::clearResults()
 {
     m_matches.clear();
-    m_totalCount = 0;
-    m_limited = false;
-    m_previousPageAvailable = false;
-    m_nextPageAvailable = false;
+    m_currentMatch = SearchMatch();
     m_currentIndex = -1;
+    m_hasCurrentMatch = false;
+    m_truncated = false;
 }
 
-const QVector<SearchMatch>& SearchState::matches() const { return m_matches; }
-int SearchState::count() const { return m_totalCount; }
-int SearchState::storedCount() const { return m_matches.size(); }
-bool SearchState::isLimited() const { return m_limited; }
-bool SearchState::previousPageAvailable() const { return m_previousPageAvailable; }
-bool SearchState::nextPageAvailable() const { return m_nextPageAvailable; }
+const QVector<SearchMatch>& SearchState::matches() const
+{
+    return m_matches;
+}
+
+int SearchState::count() const { return m_matches.size(); }
+bool SearchState::isTruncated() const { return m_truncated; }
 int SearchState::currentIndex() const { return m_currentIndex; }
 
 SearchMatch SearchState::currentMatch() const
 {
-    return hasCurrentMatch() ? m_matches.at(m_currentIndex) : SearchMatch();
+    return m_hasCurrentMatch ? m_currentMatch : SearchMatch();
 }
 
 bool SearchState::hasCurrentMatch() const
 {
-    return m_currentIndex >= 0 && m_currentIndex < m_matches.size();
+    return m_hasCurrentMatch;
 }
 
 void SearchState::setCurrentIndex(int index)
 {
-    m_currentIndex = m_matches.isEmpty()
-        ? -1
-        : std::max(0, std::min(index, m_matches.size() - 1));
+    if (index < 0 || index >= m_matches.size()) {
+        m_currentIndex = -1;
+        m_currentMatch = SearchMatch();
+        m_hasCurrentMatch = false;
+        return;
+    }
+    m_currentIndex = index;
+    m_currentMatch = m_matches.at(index);
+    m_hasCurrentMatch = true;
 }
 
-bool SearchState::next()
+void SearchState::setCurrentMatch(const SearchMatch& match)
+{
+    m_currentMatch = match;
+    m_hasCurrentMatch = match.length > 0;
+    m_currentIndex = m_hasCurrentMatch ? indexOfMatch(match) : -1;
+    m_searching = false;
+}
+
+bool SearchState::selectFirstAtOrAfter(int offset)
 {
     if (m_matches.isEmpty()) {
-        m_currentIndex = -1;
+        setCurrentIndex(-1);
         return false;
     }
-    m_currentIndex = (m_currentIndex + 1) % m_matches.size();
+    const auto match = std::lower_bound(
+        m_matches.cbegin(), m_matches.cend(), offset,
+        [](const SearchMatch& candidate, int position) {
+            return candidate.offset < position;
+        });
+    if (match == m_matches.cend()) {
+        setCurrentIndex(-1);
+        return false;
+    }
+    setCurrentIndex(static_cast<int>(
+        std::distance(m_matches.cbegin(), match)));
     return true;
 }
 
-bool SearchState::previous()
+bool SearchState::nextCached(bool wrap)
 {
     if (m_matches.isEmpty()) {
-        m_currentIndex = -1;
         return false;
     }
-    m_currentIndex = m_currentIndex <= 0
-        ? m_matches.size() - 1
-        : m_currentIndex - 1;
-    return true;
+    if (m_currentIndex < 0) {
+        if (m_hasCurrentMatch && !wrap) {
+            return false;
+        }
+        return selectFirstAtOrAfter(0);
+    }
+    if (m_currentIndex + 1 < m_matches.size()) {
+        setCurrentIndex(m_currentIndex + 1);
+        return true;
+    }
+    if (wrap) {
+        setCurrentIndex(0);
+        return true;
+    }
+    return false;
 }
 
-void SearchState::setMatches(const QVector<SearchMatch>& matches,
-                             int totalCount,
-                             bool limited,
-                             bool previousPageAvailable,
-                             bool nextPageAvailable,
-                             int initialIndex)
+bool SearchState::previousCached(bool wrap)
 {
-    m_matches = matches;
-    m_totalCount = totalCount;
-    m_limited = limited;
-    m_previousPageAvailable = previousPageAvailable;
-    m_nextPageAvailable = nextPageAvailable;
-    setCurrentIndex(initialIndex);
+    if (m_matches.isEmpty()) {
+        return false;
+    }
+    if (m_currentIndex > 0) {
+        setCurrentIndex(m_currentIndex - 1);
+        return true;
+    }
+    if (m_currentIndex < 0 && m_hasCurrentMatch && !wrap) {
+        return false;
+    }
+    if (m_currentIndex < 0 && m_hasCurrentMatch) {
+        const auto match = std::lower_bound(
+            m_matches.cbegin(), m_matches.cend(), m_currentMatch.offset,
+            [](const SearchMatch& candidate, int position) {
+                return candidate.offset < position;
+            });
+        if (match != m_matches.cbegin()) {
+            setCurrentIndex(static_cast<int>(
+                std::distance(m_matches.cbegin(), match - 1)));
+            return true;
+        }
+    }
+    if (wrap) {
+        setCurrentIndex(m_matches.size() - 1);
+        return true;
+    }
+    return false;
+}
+
+int SearchState::indexOfMatch(const SearchMatch& match) const
+{
+    const auto candidate = std::lower_bound(
+        m_matches.cbegin(), m_matches.cend(), match.offset,
+        [](const SearchMatch& stored, int offset) {
+            return stored.offset < offset;
+        });
+    if (candidate == m_matches.cend()
+        || candidate->offset != match.offset
+        || candidate->length != match.length) {
+        return -1;
+    }
+    return static_cast<int>(
+        std::distance(m_matches.cbegin(), candidate));
 }

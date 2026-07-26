@@ -1,6 +1,7 @@
 #pragma once
 
 #include "async/AsyncTaskService.h"
+#include "clipboard/EditorClipboard.h"
 #include "io/DocumentIO.h"
 #include "tasks/WorkspaceTaskGate.h"
 
@@ -82,6 +83,11 @@ private:
         CloseSession
     };
 
+    enum class FileOperationKind {
+        Load,
+        Save
+    };
+
     bool canOpenFile(const QString& filePath) const;
     bool hasSameDisplayNameOpened(const QString& filePath, const EditorSession* excludedSession = nullptr) const;
     int indexOfSession(EditorSession* session) const;
@@ -110,29 +116,22 @@ private:
 private:
     static constexpr int MaxSessionCount = 4;
 
-    struct PendingFileTask {
+    struct PendingFileOperation {
+        FileOperationKind kind = FileOperationKind::Load;
         int operationId = -1;
         QString filePath;
         HeavyTaskToken taskToken;
-        qreal progress = 0.0;
-    };
-
-    struct PendingLoad {
-        PendingFileTask task;
-    };
-
-    struct PendingSave {
-        PendingFileTask task;
         QPointer<EditorSession> session;
         SaveCompletionAction completionAction = SaveCompletionAction::KeepOpen;
+        qreal progress = 0.0;
     };
 
     WorkspaceTaskGate m_taskGate;
     AsyncTaskService m_asyncTaskService;
     DocumentIO m_documentIO;
+    EditorClipboard m_clipboard;
     std::vector<std::unique_ptr<EditorSession>> m_sessions;
-    std::unique_ptr<PendingLoad> m_pendingLoad;
-    std::unique_ptr<PendingSave> m_pendingSave;
+    std::unique_ptr<PendingFileOperation> m_pendingFileOperation;
     QTimer m_statusTimer;
     QString m_transientStatusMessage;
     bool m_shuttingDown = false;

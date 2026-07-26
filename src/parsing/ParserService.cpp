@@ -1,77 +1,120 @@
 #include "parsing/ParserService.h"
 
-#include "document/ChangeSet.h"
-#include "document/DocumentModel.h"
-#include "layout/VisibleTextRange.h"
-#include "parsing/HighlightStore.h"
-
 #include <algorithm>
-#include <cmath>
 
-ParserService::ParserService(QObject* parent)
-    : QObject(parent)
+namespace {
+
+bool isNumberStart(const QString& text, int index)
 {
+    if (index < 0 || index >= text.length()) {
+        return false;
+    }
+    const QChar ch = text.at(index);
+    if (ch.isDigit()) {
+        return true;
+    }
+    return (ch == QLatin1Char('+')
+            || ch == QLatin1Char('-')
+            || ch == QLatin1Char('.'))
+        && index + 1 < text.length()
+        && text.at(index + 1).isDigit();
 }
 
-void ParserService::attach(DocumentModel* document)
+int consumeNumber(const QString& text, int index)
 {
-    m_document = document;
-    if (m_store) {
-        m_store->clear();
+    int current = index;
+    if (current < text.length()
+        && (text.at(current) == QLatin1Char('+')
+            || text.at(current) == QLatin1Char('-'))) {
+        ++current;
     }
+    bool consumedDot = false;
+    while (current < text.length()) {
+        const QChar ch = text.at(current);
+        if (ch.isDigit()) {
+            ++current;
+        } else if (ch == QLatin1Char('.') && !consumedDot) {
+            consumedDot = true;
+            ++current;
+        } else {
+            break;
+        }
+    }
+    return std::max(index + 1, current);
 }
 
-void ParserService::attachStore(HighlightStore* store)
+DecorationKind kindForAddress(QChar letter)
 {
-    m_store = store;
-    if (m_store) {
-        m_store->clear();
-    }
+    const QChar upper = letter.toUpper();
+    return upper == QLatin1Char('G') || upper == QLatin1Char('M')
+        ? DecorationKind::SyntaxCommand
+        : DecorationKind::SyntaxAddress;
 }
 
-void ParserService::scheduleParse(const ChangeSet& changes)
+void appendDecoration(QVector<TextDecoration>* decorations,
+                      int documentOffset,
+                      int start,
+                      int length,
+                      DecorationKind kind)
 {
-    if (!m_store) {
-        return;
-    }
-    if (!m_document) {
-        m_store->clear();
-        emit highlightChanged();
-        return;
-    }
-
-    m_store->applyChange(changes);
-    emit highlightChanged();
+    TextDecoration decoration;
+    decoration.offset = documentOffset + start;
+    decoration.length = length;
+    decoration.kind = kind;
+    decorations->append(decoration);
 }
 
-void ParserService::prepareVisibleRange(const VisibleTextRange& range)
+}
+
+QVector<TextDecoration> ParserService::parseVisibleText(
+    int documentOffset,
+    const QString& text) const
 {
-    if (!m_document || !m_store) {
-        return;
-    }
-
-    const int firstLine = std::max(0, range.firstLine);
-    const int lastLine = std::min(m_document->lineCount() - 1,
-                                  std::max(firstLine, range.lastLine));
-    m_store->retainLineRange(firstLine, lastLine);
-    if (lastLine < firstLine) {
-        return;
-    }
-
-    if (range.columnCount <= 0) {
-        return;
-    }
-    const int firstColumn = std::max(0, range.firstColumn);
-    const int columnCount = std::max(1, range.columnCount);
-
-    for (int line = firstLine; line <= lastLine; ++line) {
-        const int lineLength = m_document->lineLength(line);
-        if (firstColumn >= lineLength) {
-            m_store->invalidateLine(line);
+    QVector<TextDecoration> decorations;
+    int index = 0;
+    while (index < text.length()) {
+        const QChar character = text.at(index);
+        if (character == QLatin1Char('(')) {
+            const int start = index;
+            int end = text.indexOf(QLatin1Char(')'), index + 1);
+            if (end < 0) {
+                end = text.length() - 1;
+            }
+            appendDecoration(&decorations,
+                             documentOffset,
+                             start,
+                             end - start + 1,
+                             DecorationKind::SyntaxComment);
+            index = end + 1;
             continue;
         }
-        const int takeLength = std::min(columnCount, lineLength - firstColumn);
-        m_store->updateVisibleText(
-            line, firstColumn, m_document->lineTextRange(line, firstColumn, takeLength));
+
+        if (character.isLetter()) {
+            const int start = index;
+            ++index;
+            while (index < text.length() && isNumberStart(text, index)) {
+                index = consumeNumber(text, index);
+            }
+            appendDecoration(&decorations,
+                             documentOffset,
+                             start,
+                             index - start,
+                             kindForAddress(character));
+            continue;
+        }
+
+        if (isNumberStart(text, index)) {
+            const int start = index;
+            index = consumeNumber(text, index);
+            appendDecoration(&decorations,
+                             documentOffset,
+                             start,
+                             index - start,
+                             DecorationKind::SyntaxNumber);
+            continue;
+        }
+
+        ++index;
     }
+    return decorations;
 }

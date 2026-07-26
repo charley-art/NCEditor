@@ -22,8 +22,10 @@ EditorWorkspace::EditorWorkspace(QObject* parent)
             this, &EditorWorkspace::handleSaveFinished);
     connect(&m_documentIO, &DocumentIO::loadOperationProgress, this,
             [this](int operationId, qreal progress) {
-        if (m_pendingLoad && m_pendingLoad->task.operationId == operationId) {
-            m_pendingLoad->task.progress = std::max<qreal>(
+        if (m_pendingFileOperation
+            && m_pendingFileOperation->kind == FileOperationKind::Load
+            && m_pendingFileOperation->operationId == operationId) {
+            m_pendingFileOperation->progress = std::max<qreal>(
                 0.0, std::min<qreal>(1.0, progress));
             emit ioStateChanged();
             emit statusMessageChanged();
@@ -31,8 +33,10 @@ EditorWorkspace::EditorWorkspace(QObject* parent)
     });
     connect(&m_documentIO, &DocumentIO::saveOperationProgress, this,
             [this](int operationId, qreal progress) {
-        if (m_pendingSave && m_pendingSave->task.operationId == operationId) {
-            m_pendingSave->task.progress = std::max<qreal>(
+        if (m_pendingFileOperation
+            && m_pendingFileOperation->kind == FileOperationKind::Save
+            && m_pendingFileOperation->operationId == operationId) {
+            m_pendingFileOperation->progress = std::max<qreal>(
                 0.0, std::min<qreal>(1.0, progress));
             emit ioStateChanged();
             emit statusMessageChanged();
@@ -149,7 +153,7 @@ QObject* EditorWorkspace::activeSessionObject() const
 
 bool EditorWorkspace::isLoading() const
 {
-    return m_pendingLoad || m_pendingSave;
+    return static_cast<bool>(m_pendingFileOperation);
 }
 
 bool EditorWorkspace::isEnabled() const
@@ -159,18 +163,18 @@ bool EditorWorkspace::isEnabled() const
 
 qreal EditorWorkspace::ioProgress() const
 {
-    const PendingFileTask* task = m_pendingLoad
-        ? &m_pendingLoad->task
-        : (m_pendingSave ? &m_pendingSave->task : nullptr);
-    return task ? task->progress : 0.0;
+    return m_pendingFileOperation
+        ? m_pendingFileOperation->progress : 0.0;
 }
 
 QString EditorWorkspace::ioStatus() const
 {
-    if (m_pendingLoad) {
+    if (m_pendingFileOperation
+        && m_pendingFileOperation->kind == FileOperationKind::Load) {
         return QStringLiteral("Loading %1%").arg(static_cast<int>(ioProgress() * 100.0));
     }
-    if (m_pendingSave) {
+    if (m_pendingFileOperation
+        && m_pendingFileOperation->kind == FileOperationKind::Save) {
         return QStringLiteral("Saving %1%").arg(static_cast<int>(ioProgress() * 100.0));
     }
     return QString();
@@ -183,7 +187,7 @@ bool EditorWorkspace::canCancelLoading() const
 
 QString EditorWorkspace::statusMessage() const
 {
-    if (m_pendingLoad || m_pendingSave) {
+    if (m_pendingFileOperation) {
         return ioStatus();
     }
     switch (m_taskGate.activeType()) {
@@ -217,12 +221,14 @@ void EditorWorkspace::openFile(const QString& filePath)
         emit errorOccurred(QStringLiteral("Unable to start file load."));
         return;
     }
-    Q_ASSERT(!m_pendingLoad && !m_pendingSave);
-    std::unique_ptr<PendingLoad> pending(new PendingLoad);
-    pending->task.operationId = operationId;
-    pending->task.filePath = filePath;
-    pending->task.taskToken = std::move(taskToken);
-    m_pendingLoad = std::move(pending);
+    Q_ASSERT(!m_pendingFileOperation);
+    std::unique_ptr<PendingFileOperation> pending(
+        new PendingFileOperation);
+    pending->kind = FileOperationKind::Load;
+    pending->operationId = operationId;
+    pending->filePath = filePath;
+    pending->taskToken = std::move(taskToken);
+    m_pendingFileOperation = std::move(pending);
     if (wasLoading != isLoading()) {
         emit loadingChanged();
     }
@@ -235,7 +241,10 @@ void EditorWorkspace::createNewDocument()
     if (rejectIfBusy()) {
         return;
     }
-    if (static_cast<int>(m_sessions.size()) + (m_pendingLoad ? 1 : 0)
+    const int pendingLoads = m_pendingFileOperation
+            && m_pendingFileOperation->kind == FileOperationKind::Load
+        ? 1 : 0;
+    if (static_cast<int>(m_sessions.size()) + pendingLoads
         >= MaxSessionCount) {
         emit errorOccurred(QStringLiteral("At most 4 editor windows can be open."));
         return;
@@ -295,7 +304,8 @@ void EditorWorkspace::saveAndCloseSession(int index)
         return;
     }
     if (hasPendingSaveForSession(session)) {
-        m_pendingSave->completionAction = SaveCompletionAction::CloseSession;
+        m_pendingFileOperation->completionAction =
+            SaveCompletionAction::CloseSession;
         return;
     }
     beginSave(session,
@@ -409,7 +419,10 @@ QObject* EditorWorkspace::sessionAt(int index) const
 
 bool EditorWorkspace::canOpenFile(const QString& filePath) const
 {
-    if (static_cast<int>(m_sessions.size()) + (m_pendingLoad ? 1 : 0)
+    const int pendingLoads = m_pendingFileOperation
+            && m_pendingFileOperation->kind == FileOperationKind::Load
+        ? 1 : 0;
+    if (static_cast<int>(m_sessions.size()) + pendingLoads
         >= MaxSessionCount) {
         emit const_cast<EditorWorkspace*>(this)->errorOccurred(QStringLiteral("At most 4 editor windows can be open."));
         return false;
@@ -426,12 +439,17 @@ bool EditorWorkspace::canOpenFile(const QString& filePath) const
 bool EditorWorkspace::hasSameDisplayNameOpened(const QString& filePath, const EditorSession* excludedSession) const
 {
     const QString displayName = QFileInfo(filePath).fileName();
-    if (m_pendingLoad
-        && QFileInfo(m_pendingLoad->task.filePath).fileName() == displayName) {
+    if (m_pendingFileOperation
+        && m_pendingFileOperation->kind == FileOperationKind::Load
+        && QFileInfo(m_pendingFileOperation->filePath).fileName()
+            == displayName) {
         return true;
     }
-    if (m_pendingSave && m_pendingSave->session != excludedSession
-        && QFileInfo(m_pendingSave->task.filePath).fileName() == displayName) {
+    if (m_pendingFileOperation
+        && m_pendingFileOperation->kind == FileOperationKind::Save
+        && m_pendingFileOperation->session != excludedSession
+        && QFileInfo(m_pendingFileOperation->filePath).fileName()
+            == displayName) {
         return true;
     }
 
@@ -447,9 +465,9 @@ void EditorWorkspace::appendSession(LoadedDocument loaded)
 {
     const int row = static_cast<int>(m_sessions.size());
     std::unique_ptr<EditorSession> session(
-        new EditorSession(&m_asyncTaskService,
-                          nullptr,
-                          &m_taskGate));
+        new EditorSession(m_asyncTaskService,
+                          m_taskGate,
+                          m_clipboard));
     EditorSession* rawSession = session.get();
     if (!session->initialize(std::move(loaded))) {
         return;
@@ -492,14 +510,16 @@ void EditorWorkspace::beginSave(EditorSession* session,
         emit errorOccurred(QStringLiteral("Unable to start file save."));
         return;
     }
-    Q_ASSERT(!m_pendingLoad && !m_pendingSave);
-    std::unique_ptr<PendingSave> pending(new PendingSave);
-    pending->task.operationId = operationId;
-    pending->task.filePath = snapshot.filePath;
-    pending->task.taskToken = std::move(taskToken);
+    Q_ASSERT(!m_pendingFileOperation);
+    std::unique_ptr<PendingFileOperation> pending(
+        new PendingFileOperation);
+    pending->kind = FileOperationKind::Save;
+    pending->operationId = operationId;
+    pending->filePath = snapshot.filePath;
+    pending->taskToken = std::move(taskToken);
     pending->session = session;
     pending->completionAction = completionAction;
-    m_pendingSave = std::move(pending);
+    m_pendingFileOperation = std::move(pending);
     if (wasLoading != isLoading()) {
         emit loadingChanged();
     }
@@ -544,11 +564,14 @@ int EditorWorkspace::indexOfSession(EditorSession* session) const
 
 void EditorWorkspace::handleLoadFinished(int operationId, const LoadResult& result)
 {
-    if (!m_pendingLoad || m_pendingLoad->task.operationId != operationId) {
+    if (!m_pendingFileOperation
+        || m_pendingFileOperation->kind != FileOperationKind::Load
+        || m_pendingFileOperation->operationId != operationId) {
         return;
     }
     const bool wasLoading = isLoading();
-    std::unique_ptr<PendingLoad> pending = std::move(m_pendingLoad);
+    std::unique_ptr<PendingFileOperation> pending =
+        std::move(m_pendingFileOperation);
     if (wasLoading != isLoading()) {
         emit loadingChanged();
     }
@@ -568,11 +591,14 @@ void EditorWorkspace::handleLoadFinished(int operationId, const LoadResult& resu
 
 void EditorWorkspace::handleSaveFinished(int operationId, const SaveResult& result)
 {
-    if (!m_pendingSave || m_pendingSave->task.operationId != operationId) {
+    if (!m_pendingFileOperation
+        || m_pendingFileOperation->kind != FileOperationKind::Save
+        || m_pendingFileOperation->operationId != operationId) {
         return;
     }
     const bool wasLoading = isLoading();
-    std::unique_ptr<PendingSave> pending = std::move(m_pendingSave);
+    std::unique_ptr<PendingFileOperation> pending =
+        std::move(m_pendingFileOperation);
     EditorSession* targetSession = pending->session.data();
     if (wasLoading != isLoading()) {
         emit loadingChanged();
@@ -606,12 +632,16 @@ void EditorWorkspace::handleSaveFinished(int operationId, const SaveResult& resu
 
 bool EditorWorkspace::hasPendingSaveForSession(const EditorSession* session) const
 {
-    return m_pendingSave && m_pendingSave->session == session;
+    return m_pendingFileOperation
+        && m_pendingFileOperation->kind == FileOperationKind::Save
+        && m_pendingFileOperation->session == session;
 }
 
 bool EditorWorkspace::hasPendingSavePath(const QString& filePath) const
 {
-    return m_pendingSave && m_pendingSave->task.filePath == filePath;
+    return m_pendingFileOperation
+        && m_pendingFileOperation->kind == FileOperationKind::Save
+        && m_pendingFileOperation->filePath == filePath;
 }
 
 void EditorWorkspace::emitRowChanged(int row, const QVector<int>& roles)

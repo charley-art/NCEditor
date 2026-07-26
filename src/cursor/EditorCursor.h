@@ -1,6 +1,6 @@
 #pragma once
 
-#include "state/SelectionRange.h"
+#include "editing/EditTypes.h"
 
 #include <QObject>
 

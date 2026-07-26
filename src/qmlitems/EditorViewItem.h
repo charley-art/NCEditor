@@ -1,15 +1,19 @@
 #pragma once
 
+#include <QMutex>
 #include <QPointer>
 #include <QPointF>
 #include <QQuickPaintedItem>
 #include <QTimer>
+
+#include <memory>
 
 class EditorSession;
 class QInputMethodEvent;
 class QKeyEvent;
 class QMouseEvent;
 class QWheelEvent;
+struct RenderFrame;
 
 class EditorViewItem : public QQuickPaintedItem {
     Q_OBJECT
@@ -39,6 +43,9 @@ protected:
     void geometryChanged(const QRectF& newGeometry, const QRectF& oldGeometry) override;
 
 private:
+    void scheduleFrameRefresh();
+    void refreshFrame();
+    void publishFrame(const std::shared_ptr<const RenderFrame>& frame);
     void updateAutoScrollState(const QPointF& point, Qt::MouseButtons buttons);
     bool isNearAutoScrollEdge(const QPointF& point) const;
 
@@ -48,5 +55,8 @@ private:
     QTimer m_autoScrollTimer;
     QPointF m_pressPoint;
     QPointF m_lastDragPoint;
+    QMutex m_frameMutex;
+    std::shared_ptr<const RenderFrame> m_publishedFrame;
     bool m_dragSelecting = false;
+    bool m_frameRefreshPending = false;
 };

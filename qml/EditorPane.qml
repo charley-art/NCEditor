@@ -55,7 +55,7 @@ Rectangle {
         property bool enabled: !!root.sessionObject && root.sessionObject.enabled
         property bool checkable: false
         property bool checked: false
-        function trigger() { if (root.sessionObject) root.sessionObject.pasteFromClipboard() }
+        function trigger() { if (root.sessionObject) root.sessionObject.paste() }
     }
     QtObject {
         id: deleteAction

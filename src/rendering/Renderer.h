@@ -1,10 +1,9 @@
 #pragma once
 
-#include "rendering/RenderContext.h"
-
 class QPainter;
+struct RenderFrame;
 
 class Renderer {
 public:
-    void paint(QPainter& painter, const RenderContext& context) const;
+    void paint(QPainter& painter, const RenderFrame& frame) const;
 };

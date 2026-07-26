@@ -1,51 +1,66 @@
 #pragma once
 
-#include "editing/EditResult.h"
+#include "editing/EditTypes.h"
 
-#include <cstddef>
-
-#include <QtGlobal>
+#include <QPair>
+#include <QString>
+#include <QVector>
 
 class DocumentModel;
+class UndoManager;
 
 enum class EditDirection {
     Redo,
     Undo
 };
 
-struct EditFootprint {
-    qint64 removedLength = 0;
-    qint64 insertedLength = 0;
-    qint64 removedLineBreaks = 0;
-    qint64 insertedLineBreaks = 0;
-};
-
 class EditCommand {
 public:
-    virtual ~EditCommand() = default;
+    enum class MergeKind {
+        None,
+        Typing,
+        Backspace,
+        DeleteForward
+    };
 
-    virtual EditResult redo(DocumentModel& document) = 0;
-    virtual EditResult undo(DocumentModel& document) = 0;
-    virtual EditFootprint footprint(EditDirection direction,
-                                    const DocumentModel& document) const
-    {
-        Q_UNUSED(direction);
-        Q_UNUSED(document);
-        return {};
-    }
-    virtual std::size_t estimatedMemoryBytes() const
-    {
-        return sizeof(EditCommand);
-    }
+    static EditCommand replace(
+        const DocumentModel& document,
+        int offset,
+        int removedLength,
+        const QString& insertedText,
+        const SelectionRange& beforeSelection,
+        const SelectionRange& afterSelection,
+        MergeKind mergeKind = MergeKind::None);
+    static EditCommand replaceAll(
+        const DocumentModel& document,
+        const QVector<QPair<int, int>>& ranges,
+        const QString& insertedText,
+        const SelectionRange& beforeSelection,
+        const SelectionRange& afterSelection);
 
-    virtual bool canMergeWith(const EditCommand& other) const
-    {
-        Q_UNUSED(other);
-        return false;
-    }
+    bool isEmpty() const;
+    qint64 operationQChars() const;
+    const SelectionRange& selection(EditDirection direction) const;
 
-    virtual void mergeWith(const EditCommand& other)
-    {
-        Q_UNUSED(other);
-    }
+private:
+    struct TextChange {
+        int oldPosition = 0;
+        QString oldText;
+        int newPosition = 0;
+        QString newText;
+    };
+
+    bool canMergeWith(const EditCommand& next) const;
+    void mergeWith(const EditCommand& next);
+
+private:
+    QVector<TextChange> m_changes;
+    SelectionRange m_beforeSelection;
+    SelectionRange m_afterSelection;
+    MergeKind m_mergeKind = MergeKind::None;
+    int m_beforeContentStateId = -1;
+    int m_afterContentStateId = -1;
+
+    friend class DocumentModel;
+    friend class UndoManager;
 };

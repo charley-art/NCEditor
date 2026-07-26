@@ -227,7 +227,10 @@ bool writeText(QIODevice& file,
     return true;
 }
 
-void flushLoadedTextChunks(LoadedDocument& document, QString& text, int& offset, bool flushAll)
+void flushLoadedTextChunks(LoadedDocument& document,
+                           QString& text,
+                           qint64& decodedLength,
+                           bool flushAll)
 {
     if (text.isEmpty() || (!flushAll && text.length() < MaxLoadedTextChunkChars)) {
         return;
@@ -235,11 +238,8 @@ void flushLoadedTextChunks(LoadedDocument& document, QString& text, int& offset,
 
     // The function is called after every read, so this buffer is below two read
     // windows. Moving it avoids copying a 1 MiB prefix and shifting the tail.
-    TextChunk chunk;
-    chunk.offset = offset;
-    offset += text.length();
-    chunk.text = std::move(text);
-    document.chunks.append(std::move(chunk));
+    decodedLength += text.length();
+    document.chunks.append(std::move(text));
     text.clear();
     text.reserve(MaxLoadedTextChunkChars);
 }
@@ -285,7 +285,7 @@ LoadResult loadFile(const QString& filePath,
     LineEndingNormalizer normalizer;
     QString currentChunk;
     currentChunk.reserve(MaxLoadedTextChunkChars);
-    int chunkOffset = 0;
+    qint64 decodedLength = 0;
 
     while (!file.atEnd()) {
         if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
@@ -301,19 +301,18 @@ LoadResult loadFile(const QString& filePath,
         }
         normalizer.append(decoder->toUnicode(bytes.constData(), bytes.size()),
                           currentChunk);
-        flushLoadedTextChunks(result.document, currentChunk, chunkOffset, false);
+        flushLoadedTextChunks(
+            result.document, currentChunk, decodedLength, false);
         if (normalizer.lineCount() > EditorLimits::MaximumLineCount) {
             result.errorMessage = QStringLiteral("Unable to open file: line count exceeds 5,000,000.");
             delete decoder;
             return result;
         }
-        const qint64 documentBytes = EditorLimits::utf16Bytes(
-            static_cast<qint64>(chunkOffset) + currentChunk.length())
-            + static_cast<qint64>(result.document.chunks.capacity()) * 256
-            + 4096;
-        if (documentBytes > EditorLimits::MaximumDocumentMemoryBytes) {
+        const qint64 documentQChars =
+            decodedLength + currentChunk.length();
+        if (documentQChars > EditorLimits::MaximumDocumentQChars) {
             result.errorMessage = QStringLiteral(
-                "Unable to open file: document memory exceeds 100 MiB.");
+                "Unable to open file: decoded document exceeds 48 Mi QChars.");
             delete decoder;
             return result;
         }
@@ -331,19 +330,17 @@ LoadResult loadFile(const QString& filePath,
 
     normalizer.append(decoder->toUnicode("", 0), currentChunk);
     normalizer.finish(currentChunk);
-    flushLoadedTextChunks(result.document, currentChunk, chunkOffset, true);
+    flushLoadedTextChunks(
+        result.document, currentChunk, decodedLength, true);
     delete decoder;
 
     if (normalizer.lineCount() > EditorLimits::MaximumLineCount) {
         result.errorMessage = QStringLiteral("Unable to open file: line count exceeds 5,000,000.");
         return result;
     }
-    const qint64 finalDocumentBytes = EditorLimits::utf16Bytes(chunkOffset)
-        + static_cast<qint64>(result.document.chunks.capacity()) * 256
-        + 4096;
-    if (finalDocumentBytes > EditorLimits::MaximumDocumentMemoryBytes) {
+    if (decodedLength > EditorLimits::MaximumDocumentQChars) {
         result.errorMessage = QStringLiteral(
-            "Unable to open file: document memory exceeds 100 MiB.");
+            "Unable to open file: decoded document exceeds 48 Mi QChars.");
         return result;
     }
 

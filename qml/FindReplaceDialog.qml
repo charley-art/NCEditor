@@ -5,11 +5,49 @@ import QtQuick.Layouts 1.15
 Popup {
     id: root
     property var session
+    property alias queryText: queryField.text
+    property alias replacementText: replacementField.text
+    property string submittedQuery: ""
+    property int pendingCommand: 0
+
+    readonly property int previousCommand: 1
+    readonly property int nextCommand: 2
+    readonly property int replaceCommand: 3
+    readonly property int replaceAllCommand: 4
 
     function submitSearch() {
         searchDelay.stop()
+        submittedQuery = queryField.text
         if (session)
             session.findText(queryField.text)
+    }
+
+    function executeCommand(command) {
+        if (!session)
+            return
+        if (command === previousCommand)
+            session.findPrevious()
+        else if (command === nextCommand)
+            session.findNext()
+        else if (command === replaceCommand)
+            session.replaceCurrent(queryField.text, replacementField.text)
+        else if (command === replaceAllCommand)
+            session.replaceAll(queryField.text, replacementField.text)
+    }
+
+    function requestCommand(command) {
+        if (!session)
+            return
+        if (searchDelay.running
+                || submittedQuery !== queryField.text
+                || session.loading) {
+            pendingCommand = command
+            if (searchDelay.running
+                    || submittedQuery !== queryField.text)
+                submitSearch()
+            return
+        }
+        executeCommand(command)
     }
 
     modal: false
@@ -77,12 +115,12 @@ Popup {
                 selectByMouse: true
                 maximumLength: root.session ? root.session.maximumSearchQueryLength : 65536
                 background: Rectangle { color: "#141d2d"; border.color: "#34435d"; radius: 3 }
-                onTextChanged: searchDelay.restart()
+                onTextChanged: {
+                    root.pendingCommand = 0
+                    searchDelay.restart()
+                }
                 Keys.onReturnPressed: {
-                    if (searchDelay.running)
-                        root.submitSearch()
-                    else if (root.session)
-                        root.session.findNext()
+                    root.requestCommand(root.nextCommand)
                 }
             }
 
@@ -90,8 +128,14 @@ Popup {
                 text: "查找结果：" + (root.session ? root.session.searchSummary : "0/0")
                 color: "#b9c4d4"
             }
-            Button { text: "上一个"; onClicked: if (root.session) root.session.findPrevious() }
-            Button { text: "下一个"; onClicked: if (root.session) root.session.findNext() }
+            Button {
+                text: "上一个"
+                onClicked: root.requestCommand(root.previousCommand)
+            }
+            Button {
+                text: "下一个"
+                onClicked: root.requestCommand(root.nextCommand)
+            }
 
             CheckBox {
                 id: replaceCheck
@@ -116,13 +160,13 @@ Popup {
             Button {
                 text: "替换"
                 visible: replaceCheck.checked
-                onClicked: if (root.session) root.session.replaceCurrent(queryField.text, replacementField.text)
+                onClicked: root.requestCommand(root.replaceCommand)
             }
             Button {
                 text: "全部替换"
                 visible: replaceCheck.checked
-                enabled: root.session ? root.session.canReplaceAll : false
-                onClicked: if (root.session) root.session.replaceAll(queryField.text, replacementField.text)
+                enabled: !!root.session
+                onClicked: root.requestCommand(root.replaceAllCommand)
             }
 
             Label {
@@ -130,7 +174,7 @@ Popup {
                 Layout.fillWidth: true
                 visible: replaceCheck.checked && root.session && root.session.replaceAllStatus.length > 0
                 text: root.session ? root.session.replaceAllStatus : ""
-                color: root.session && root.session.canReplaceAll ? "#78d7a5" : "#ffbf69"
+                color: "#ffbf69"
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
@@ -142,13 +186,31 @@ Popup {
     }
 
     onOpened: {
+        pendingCommand = 0
+        submittedQuery = ""
         queryField.forceActiveFocus()
         submitSearch()
     }
 
     onClosed: {
         searchDelay.stop()
+        pendingCommand = 0
+        submittedQuery = ""
         if (session)
             session.endSearch()
+    }
+
+    Connections {
+        target: root.session
+        function onSearchChanged() {
+            if (!root.session
+                    || root.pendingCommand === 0
+                    || root.session.loading
+                    || root.submittedQuery !== queryField.text)
+                return
+            var command = root.pendingCommand
+            root.pendingCommand = 0
+            root.executeCommand(command)
+        }
     }
 }

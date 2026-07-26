@@ -1,8 +1,6 @@
 #pragma once
 
-#include "io/LoadResult.h"
-#include "io/SaveResult.h"
-#include "io/TextSnapshot.h"
+#include "io/DocumentTransfer.h"
 
 #include <QObject>
 #include <QHash>
