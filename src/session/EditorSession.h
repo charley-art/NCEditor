@@ -265,4 +265,5 @@ private:
     bool m_refreshSelectMatch = false;
     bool m_runningSearchSelectMatch = false;
     bool m_shuttingDown = false;
+    std::atomic_bool m_renderThreadViolationReported{false};
 };

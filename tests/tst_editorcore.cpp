@@ -41,6 +41,7 @@
 #include <QtTest>
 
 #include <memory>
+#include <thread>
 
 namespace {
 
@@ -291,6 +292,7 @@ private slots:
     void layoutCacheRemainsBoundedAcrossLongScroll();
     void rendererPaintsNonAsciiText();
     void renderFrameContainsDetachedGlyphRuns();
+    void renderFrameRejectsForeignThreadWithoutTerminating();
     void documentModelRandomEditsMatchPlainTextModel();
     void asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo();
     void consecutiveTypingUsesBoundedRopeLeaves();
@@ -953,6 +955,28 @@ void EditorCoreTests::renderFrameContainsDetachedGlyphRuns()
     QVERIFY(!frame.lines.first().glyphRuns.isEmpty());
     QCOMPARE(frame.lines.first().text,
              layout.lines.first().text);
+}
+
+void EditorCoreTests::renderFrameRejectsForeignThreadWithoutTerminating()
+{
+    EditorSession session;
+    session.initialize(makeDocument(QStringLiteral("G54\n")));
+    QSignalSpy errorSpy(
+        &session, &EditorSession::errorOccurred);
+
+    RenderFrame fallback;
+    std::thread worker([&]() {
+        fallback = session.buildRenderFrame(
+            QRectF(0.0, 0.0, 320.0, 80.0),
+            1.0);
+    });
+    worker.join();
+    QCoreApplication::processEvents();
+
+    QCOMPARE(errorSpy.count(), 1);
+    QCOMPARE(fallback.exposedRect,
+             QRectF(0.0, 0.0, 320.0, 80.0));
+    QVERIFY(fallback.lines.isEmpty());
 }
 
 

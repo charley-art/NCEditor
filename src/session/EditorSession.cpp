@@ -159,10 +159,25 @@ RenderFrame EditorSession::buildRenderFrame(
     const QRectF& exposedRect,
     qreal devicePixelRatio)
 {
-    Q_ASSERT_X(
-        QThread::currentThread() == thread(),
-        "EditorSession::buildRenderFrame",
-        "Render frames must be assembled on the EditorSession thread.");
+    if (QThread::currentThread() != thread()) {
+        if (!m_renderThreadViolationReported.exchange(
+                true, std::memory_order_relaxed)) {
+            QMetaObject::invokeMethod(
+                this,
+                [this]() {
+                    emit errorOccurred(QStringLiteral(
+                        "Render frame request was rejected because it "
+                        "arrived on the wrong thread."));
+                },
+                Qt::QueuedConnection);
+        }
+        RenderFrame fallback;
+        fallback.exposedRect = exposedRect;
+        fallback.textClipRect = exposedRect;
+        fallback.devicePixelRatio =
+            devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
+        return fallback;
+    }
     const EditorLayoutSnapshot layout =
         m_viewLayout->prepareLayout(
             m_preeditText,

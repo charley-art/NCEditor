@@ -96,8 +96,6 @@ private:
                    TextSnapshot snapshot,
                    SaveCompletionAction completionAction =
                        SaveCompletionAction::KeepOpen);
-    int startLoad(const QString& filePath);
-    int startSave(const TextSnapshot& snapshot);
     void cancelFileOperations();
     bool startSaveAs(int index,
                      const QString& filePath,

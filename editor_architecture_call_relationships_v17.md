@@ -286,7 +286,24 @@ SearchEngine、ParserService 和未来 NC 诊断只产生语义装饰。新增 N
 语法颜色或错误提示时，只扩展 DecorationKind、主题映射和对应绘制阶段，
 不修改 Document、Cursor 或 Rope。
 
-## 13. 当前约束
+## 13. 运行时故障处理
+
+生产源码不使用 `Q_ASSERT` 或 `Q_ASSERT_X` 维护运行时不变量。Debug 和 Release
+构建采用相同的可恢复行为：
+
+- `EditorViewItem` 收到来自非所属线程的刷新请求时，通过 queued invocation
+  排队回 GUI 线程，不直接访问 QQuickItem 状态。
+- `EditorSession::buildRenderFrame()` 被错误线程调用时，不读取 Document、
+  Layout 或 Cursor；返回可安全绘制的空白帧，并在 Session 线程发送一次
+  `errorOccurred()`。
+- Workspace 在提交加载或保存前先登记 `PendingFileOperation` 并持有
+  `HeavyTaskToken`。检测到文件任务冲突时拒绝新请求并保留原任务状态。
+- 错误通过状态栏非阻塞显示。错误路径不得终止进程、覆盖已有任务状态或留下
+  未受跟踪的后台操作。
+
+架构测试递归扫描 `src/`，防止重新引入终止式 Qt 断言。
+
+## 14. 当前约束
 
 - C++14 与 Qt 5.15.1。
 - 文档位置使用 UTF-16 QChar offset。

@@ -12,6 +12,8 @@
 #include "workspace/EditorWorkspace.h"
 
 #include <QFile>
+#include <QDirIterator>
+#include <QFileInfo>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -59,6 +61,7 @@ private slots:
     void searchEngineReturnsDetachedResult();
     void sessionSubmitsSearchWithoutServiceLayer();
     void workspaceSerializesFileOperations();
+    void runtimeSourcesDoNotUseProcessTerminatingAssertions();
 };
 
 void ArchitectureTests::documentCapacityRejectsOversizedInitialization()
@@ -515,6 +518,45 @@ void ArchitectureTests::workspaceSerializesFileOperations()
     QCOMPARE(errorSpy.count(), 1);
     workspace.openFile(secondPath);
     QTRY_COMPARE_WITH_TIMEOUT(workspace.sessionCount(), 2, 5000);
+}
+
+void ArchitectureTests::runtimeSourcesDoNotUseProcessTerminatingAssertions()
+{
+    const QString sourceRoot = QFINDTESTDATA("../src");
+    QVERIFY2(
+        QFileInfo(sourceRoot).isDir(),
+        qPrintable(sourceRoot));
+
+    QDirIterator files(
+        sourceRoot,
+        QStringList() << QStringLiteral("*.h")
+                      << QStringLiteral("*.cpp"),
+        QDir::Files,
+        QDirIterator::Subdirectories);
+    while (files.hasNext()) {
+        const QString filePath = files.next();
+        QFile file(filePath);
+        QVERIFY2(file.open(QIODevice::ReadOnly),
+                 qPrintable(filePath));
+        const QByteArray contents = file.readAll();
+        const QList<QByteArray> terminatingCalls = {
+            "Q_ASSERT",
+            "qFatal(",
+            "Q_UNREACHABLE",
+            "Q_CHECK_PTR",
+            "std::abort(",
+            "std::terminate("
+        };
+        for (const QByteArray& call : terminatingCalls) {
+            QVERIFY2(
+                !contents.contains(call),
+                qPrintable(QStringLiteral(
+                    "Process-terminating call %1 found in %2")
+                               .arg(
+                                   QString::fromLatin1(call),
+                                   filePath)));
+        }
+    }
 }
 
 int runArchitectureTests(int argc, char** argv)

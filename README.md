@@ -19,6 +19,7 @@
 - `EditorViewLayout` 生成可复用的 `EditorLayoutSnapshot`，绘制、命中测试和输入法共享同一份布局结果。
 - `Renderer` 只消费当前帧 `RenderFrame` 中的文本或 `QGlyphRun`，不访问 `QTextLayout`。
 - `WorkspaceTaskGate` 与单线程 `AsyncTaskService` 保证耗时任务串行执行。
+- 生产源码不使用 `Q_ASSERT`；线程和任务状态异常采用排队、拒绝、空白帧及非阻塞错误提示。
 
 ## 固定限制
 

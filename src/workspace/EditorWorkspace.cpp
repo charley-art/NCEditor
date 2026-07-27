@@ -208,6 +208,11 @@ void EditorWorkspace::openFile(const QString& filePath)
     if (!canOpenFile(filePath)) {
         return;
     }
+    if (m_shuttingDown || m_pendingFileOperation) {
+        emit errorOccurred(QStringLiteral(
+            "A file operation is already running."));
+        return;
+    }
 
     HeavyTaskToken taskToken = m_taskGate.tryAcquire(this, HeavyTaskType::Load);
     if (!taskToken.isValid()) {
@@ -216,24 +221,21 @@ void EditorWorkspace::openFile(const QString& filePath)
     }
 
     const bool wasLoading = isLoading();
-    const int operationId = startLoad(filePath);
-    if (operationId < 0) {
-        emit errorOccurred(QStringLiteral("Unable to start file load."));
-        return;
-    }
-    Q_ASSERT(!m_pendingFileOperation);
     std::unique_ptr<PendingFileOperation> pending(
         new PendingFileOperation);
     pending->kind = FileOperationKind::Load;
-    pending->operationId = operationId;
+    pending->operationId = ++m_nextOperationId;
     pending->filePath = filePath;
     pending->taskToken = std::move(taskToken);
     m_pendingFileOperation = std::move(pending);
+    const int operationId =
+        m_pendingFileOperation->operationId;
     if (wasLoading != isLoading()) {
         emit loadingChanged();
     }
     emit ioStateChanged();
     emit statusMessageChanged();
+    m_documentIO.loadFileAsync(operationId, filePath);
 }
 
 void EditorWorkspace::createNewDocument()
@@ -499,51 +501,34 @@ void EditorWorkspace::beginSave(EditorSession* session,
     if (!session || snapshot.filePath.isEmpty() || hasPendingSavePath(snapshot.filePath)) {
         return;
     }
+    if (m_shuttingDown || m_pendingFileOperation) {
+        emit errorOccurred(QStringLiteral(
+            "A file operation is already running."));
+        return;
+    }
     HeavyTaskToken taskToken = m_taskGate.tryAcquire(session, HeavyTaskType::Save);
     if (!taskToken.isValid()) {
         emit errorOccurred(QStringLiteral("Another time-consuming task is running."));
         return;
     }
     const bool wasLoading = isLoading();
-    const int operationId = startSave(snapshot);
-    if (operationId < 0) {
-        emit errorOccurred(QStringLiteral("Unable to start file save."));
-        return;
-    }
-    Q_ASSERT(!m_pendingFileOperation);
     std::unique_ptr<PendingFileOperation> pending(
         new PendingFileOperation);
     pending->kind = FileOperationKind::Save;
-    pending->operationId = operationId;
+    pending->operationId = ++m_nextOperationId;
     pending->filePath = snapshot.filePath;
     pending->taskToken = std::move(taskToken);
     pending->session = session;
     pending->completionAction = completionAction;
     m_pendingFileOperation = std::move(pending);
+    const int operationId =
+        m_pendingFileOperation->operationId;
     if (wasLoading != isLoading()) {
         emit loadingChanged();
     }
     emit ioStateChanged();
-}
-
-int EditorWorkspace::startLoad(const QString& filePath)
-{
-    if (m_shuttingDown || filePath.isEmpty()) {
-        return -1;
-    }
-    const int operationId = ++m_nextOperationId;
-    m_documentIO.loadFileAsync(operationId, filePath);
-    return operationId;
-}
-
-int EditorWorkspace::startSave(const TextSnapshot& snapshot)
-{
-    if (m_shuttingDown || snapshot.filePath.isEmpty()) {
-        return -1;
-    }
-    const int operationId = ++m_nextOperationId;
+    emit statusMessageChanged();
     m_documentIO.saveFileAsync(operationId, snapshot);
-    return operationId;
 }
 
 void EditorWorkspace::cancelFileOperations()

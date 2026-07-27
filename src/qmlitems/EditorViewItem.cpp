@@ -114,7 +114,13 @@ void EditorViewItem::paint(QPainter* painter)
 
 void EditorViewItem::scheduleFrameRefresh()
 {
-    Q_ASSERT(QThread::currentThread() == thread());
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(
+            this,
+            [this]() { scheduleFrameRefresh(); },
+            Qt::QueuedConnection);
+        return;
+    }
     if (m_frameRefreshPending) {
         return;
     }
@@ -126,7 +132,13 @@ void EditorViewItem::scheduleFrameRefresh()
 
 void EditorViewItem::refreshFrame()
 {
-    Q_ASSERT(QThread::currentThread() == thread());
+    if (QThread::currentThread() != thread()) {
+        QMetaObject::invokeMethod(
+            this,
+            [this]() { refreshFrame(); },
+            Qt::QueuedConnection);
+        return;
+    }
     m_frameRefreshPending = false;
     if (!m_session) {
         publishFrame(std::shared_ptr<const RenderFrame>());
