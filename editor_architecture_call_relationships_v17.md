@@ -286,7 +286,32 @@ SearchEngine、ParserService 和未来 NC 诊断只产生语义装饰。新增 N
 语法颜色或错误提示时，只扩展 DecorationKind、主题映射和对应绘制阶段，
 不修改 Document、Cursor 或 Rope。
 
-## 13. 运行时故障处理
+当前 `ParserService` 及 Syntax 装饰结构保留，但 Session 中的可见文本解析和
+Syntax 装饰读取已暂时注释关闭。活动高亮链路目前只生成并读取 Search 装饰。
+
+## 13. Workspace 文件动作
+
+左侧文件动作采用两种明确语义：
+
+- `createNewDocument()`：没有窗口时追加空 Session；已有活动窗口时用新的空
+  Session 替换该模型行。
+- `openFile(path)`：没有窗口时追加加载结果；已有活动窗口时用加载成功后的
+  Session 替换该模型行。
+- `openAdditionalFile(path)`：始终追加加载结果，窗口总数不得超过四个。
+
+替换不是对旧 `EditorSession::initialize()` 的重复调用。Workspace 先完整创建并
+初始化新 Session，成功后才在同一模型行交换对象，从而清空旧文档的 Cursor、
+Undo、Search 和布局状态；加载或初始化失败时旧 Session 保持不变。
+
+脏文档的新建、打开和关闭共用一个 `PendingSessionAction`。QML 只展示统一的
+保存、放弃和取消对话框：
+
+- 保存成功且保存结果仍对应当前内容时，Workspace 继续延迟动作。
+- 放弃直接继续延迟动作。
+- 取消清除延迟动作，不改变 Session。
+- 需要另存为时，文件路径仍由 QML 对话框提供，动作状态保留在 Workspace。
+
+## 14. 运行时故障处理
 
 生产源码不使用 `Q_ASSERT` 或 `Q_ASSERT_X` 维护运行时不变量。Debug 和 Release
 构建采用相同的可恢复行为：
@@ -303,7 +328,7 @@ SearchEngine、ParserService 和未来 NC 诊断只产生语义装饰。新增 N
 
 架构测试递归扫描 `src/`，防止重新引入终止式 Qt 断言。
 
-## 14. 当前约束
+## 15. 当前约束
 
 - C++14 与 Qt 5.15.1。
 - 文档位置使用 UTF-16 QChar offset。

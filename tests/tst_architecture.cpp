@@ -1,13 +1,14 @@
-#include "async/AsyncTaskService.h"
 #include "commands/EditCommand.h"
 #include "commands/UndoManager.h"
 #include "cursor/EditorCursor.h"
 #include "document/DocumentModel.h"
 #include "document/PersistentRope.h"
 #include "editing/EditorLimits.h"
+#include "editing/EditorError.h"
 #include "io/DocumentTransfer.h"
 #include "search/SearchEngine.h"
 #include "session/EditorSession.h"
+#include "tasks/WorkspaceTaskManager.h"
 #include "editing/EditTypes.h"
 #include "workspace/EditorWorkspace.h"
 
@@ -56,10 +57,14 @@ private slots:
     void persistentRopeDoesNotCacheViewGeometry();
     void parserReturnsDetachedDecorations();
     void documentModelOwnsStorageWithoutTextBufferFacade();
+    void documentModelOwnsUndoHistory();
     void sessionUsesOneExplicitEditCompletionPath();
     void cursorOwnsSelectionStateUsedByCommands();
     void searchEngineReturnsDetachedResult();
     void sessionSubmitsSearchWithoutServiceLayer();
+    void taskManagerHasNoBusinessAlgorithmDependencies();
+    void documentIOIsSynchronousWorkerAlgorithm();
+    void workspaceUsesSingleOperationState();
     void workspaceSerializesFileOperations();
     void runtimeSourcesDoNotUseProcessTerminatingAssertions();
 };
@@ -70,10 +75,10 @@ void ArchitectureTests::documentCapacityRejectsOversizedInitialization()
     LoadedDocument loaded = makeLoadedDocument(QString(
         static_cast<int>(EditorLimits::MaximumDocumentQChars) + 1,
         QLatin1Char('A')));
-    QString errorMessage;
-    QVERIFY(!document.initialize(std::move(loaded), &errorMessage));
+    const EditorErrorCode error =
+        document.initialize(std::move(loaded));
+    QCOMPARE(error, EditorErrorCode::DocumentTooLarge);
     QCOMPARE(document.length(), 0);
-    QVERIFY(errorMessage.contains(QStringLiteral("48 Mi QChars")));
 }
 
 void ArchitectureTests::sessionHasNoWorkspaceQuotaDependency()
@@ -434,6 +439,31 @@ void ArchitectureTests::documentModelOwnsStorageWithoutTextBufferFacade()
     QVERIFY(!contents.contains("replaceWithSlice"));
 }
 
+void ArchitectureTests::documentModelOwnsUndoHistory()
+{
+    const QString documentPath =
+        QFINDTESTDATA("../src/document/DocumentModel.h");
+    const QString sessionPath =
+        QFINDTESTDATA("../src/session/EditorSession.h");
+    QVERIFY(!documentPath.isEmpty());
+    QVERIFY(!sessionPath.isEmpty());
+
+    QFile document(documentPath);
+    QVERIFY(document.open(QIODevice::ReadOnly));
+    const QByteArray documentContents = document.readAll();
+    QVERIFY(documentContents.contains(
+        "std::unique_ptr<UndoManager> m_undoManager"));
+    QVERIFY(documentContents.contains(
+        "EditResult execute(EditCommand command)"));
+    QVERIFY(documentContents.contains("EditResult undo()"));
+    QVERIFY(documentContents.contains("EditResult redo()"));
+
+    QFile session(sessionPath);
+    QVERIFY(session.open(QIODevice::ReadOnly));
+    const QByteArray sessionContents = session.readAll();
+    QVERIFY(!sessionContents.contains("UndoManager"));
+}
+
 void ArchitectureTests::sessionUsesOneExplicitEditCompletionPath()
 {
     const QString sourcePath = QFINDTESTDATA("../src/session/EditorSession.cpp");
@@ -484,8 +514,8 @@ void ArchitectureTests::searchEngineReturnsDetachedResult()
 
 void ArchitectureTests::sessionSubmitsSearchWithoutServiceLayer()
 {
-    AsyncTaskService async;
-    EditorSession session(&async);
+    WorkspaceTaskManager tasks;
+    EditorSession session(&tasks);
     session.initialize(makeLoadedDocument(QStringLiteral("G00 G01 G01")));
     session.findText(QStringLiteral("G01"));
     QTRY_VERIFY_WITH_TIMEOUT(!session.isLoading(), 5000);
@@ -495,6 +525,54 @@ void ArchitectureTests::sessionSubmitsSearchWithoutServiceLayer()
     QFile header(headerPath);
     QVERIFY(header.open(QIODevice::ReadOnly));
     QVERIFY(!header.readAll().contains("SearchService"));
+}
+
+void ArchitectureTests::taskManagerHasNoBusinessAlgorithmDependencies()
+{
+    const QStringList paths = {
+        QFINDTESTDATA("../src/tasks/WorkspaceTaskManager.h"),
+        QFINDTESTDATA("../src/tasks/WorkspaceTaskManager.cpp")
+    };
+    for (const QString& path : paths) {
+        QVERIFY(!path.isEmpty());
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray contents = file.readAll();
+        QVERIFY(!contents.contains("SearchEngine"));
+        QVERIFY(!contents.contains("DocumentIO"));
+        QVERIFY(!contents.contains("DocumentModel"));
+        QVERIFY(!contents.contains("EditorSession"));
+    }
+}
+
+void ArchitectureTests::documentIOIsSynchronousWorkerAlgorithm()
+{
+    const QString headerPath =
+        QFINDTESTDATA("../src/io/DocumentIO.h");
+    QVERIFY(!headerPath.isEmpty());
+    QFile header(headerPath);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    const QByteArray contents = header.readAll();
+    QVERIFY(!contents.contains("QObject"));
+    QVERIFY(!contents.contains("Q_OBJECT"));
+    QVERIFY(!contents.contains("signals:"));
+    QVERIFY(!contents.contains("AsyncTaskService"));
+    QVERIFY(contents.contains("TaskContext* context"));
+}
+
+void ArchitectureTests::workspaceUsesSingleOperationState()
+{
+    const QString headerPath =
+        QFINDTESTDATA("../src/workspace/EditorWorkspace.h");
+    QVERIFY(!headerPath.isEmpty());
+    QFile header(headerPath);
+    QVERIFY(header.open(QIODevice::ReadOnly));
+    const QByteArray contents = header.readAll();
+    QVERIFY(contents.contains("struct WorkspaceOperation"));
+    QVERIFY(contents.contains(
+        "std::unique_ptr<WorkspaceOperation> m_operation"));
+    QVERIFY(!contents.contains("struct PendingFileOperation"));
+    QVERIFY(!contents.contains("struct PendingSessionAction"));
 }
 
 void ArchitectureTests::workspaceSerializesFileOperations()
@@ -516,7 +594,7 @@ void ArchitectureTests::workspaceSerializesFileOperations()
 
     QTRY_COMPARE_WITH_TIMEOUT(workspace.sessionCount(), 1, 5000);
     QCOMPARE(errorSpy.count(), 1);
-    workspace.openFile(secondPath);
+    workspace.openAdditionalFile(secondPath);
     QTRY_COMPARE_WITH_TIMEOUT(workspace.sessionCount(), 2, 5000);
 }
 

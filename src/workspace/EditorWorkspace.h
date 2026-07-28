@@ -1,9 +1,9 @@
 #pragma once
 
-#include "async/AsyncTaskService.h"
 #include "clipboard/EditorClipboard.h"
+#include "editing/EditorError.h"
 #include "io/DocumentIO.h"
-#include "tasks/WorkspaceTaskGate.h"
+#include "tasks/WorkspaceTaskManager.h"
 
 #include <QAbstractListModel>
 #include <QPointer>
@@ -55,11 +55,14 @@ public:
     QString statusMessage() const;
 
     Q_INVOKABLE void openFile(const QString& filePath);
+    Q_INVOKABLE void openAdditionalFile(const QString& filePath);
     Q_INVOKABLE void createNewDocument();
     Q_INVOKABLE void closeSession(int index);
-    Q_INVOKABLE void discardAndCloseSession(int index);
-    Q_INVOKABLE void saveAndCloseSession(int index);
-    Q_INVOKABLE void saveSessionAsAndClose(int index, const QString& filePath);
+    Q_INVOKABLE void savePendingSessionAction();
+    Q_INVOKABLE void savePendingSessionActionAs(
+        const QString& filePath);
+    Q_INVOKABLE void discardPendingSessionAction();
+    Q_INVOKABLE void cancelPendingSessionAction();
     Q_INVOKABLE void saveSession(int index);
     Q_INVOKABLE void saveActiveSession();
     Q_INVOKABLE void saveSessionAs(int index, const QString& filePath);
@@ -74,33 +77,51 @@ signals:
     void ioStateChanged();
     void enabledChanged();
     void statusMessageChanged();
-    void errorOccurred(const QString& message);
-    void closeConfirmationRequested(int index, const QString& fileName, bool requiresSaveAs);
+    void errorOccurred(EditorErrorCode error);
+    void pendingSessionActionConfirmationRequested(
+        const QString& fileName,
+        bool requiresSaveAs,
+        const QString& actionDescription);
 
 private:
-    enum class SaveCompletionAction {
-        KeepOpen,
+    enum class WorkspaceOperationType {
+        OpenFile,
+        ReplaceWithNewDocument,
+        ReplaceWithFile,
+        Save,
         CloseSession
     };
 
-    enum class FileOperationKind {
-        Load,
-        Save
-    };
-
-    bool canOpenFile(const QString& filePath) const;
+    bool canLoadFile(
+        const QString& filePath,
+        const EditorSession* replacementTarget,
+        bool addsSession);
     bool hasSameDisplayNameOpened(const QString& filePath, const EditorSession* excludedSession = nullptr) const;
     int indexOfSession(EditorSession* session) const;
+    LoadedDocument makeUntitledDocument();
+    std::unique_ptr<EditorSession> createSession(
+        LoadedDocument loaded);
+    void connectSession(EditorSession* session);
     void appendSession(LoadedDocument loaded);
+    bool replaceSession(
+        EditorSession* target,
+        LoadedDocument loaded);
+    void beginLoad(
+        const QString& filePath,
+        EditorSession* replacementTarget);
+    void requestWorkspaceOperation(
+        WorkspaceOperationType type,
+        EditorSession* session,
+        const QString& filePath = QString());
+    void executeWorkspaceOperation();
+    void clearWorkspaceOperation();
     void beginSave(EditorSession* session,
                    TextSnapshot snapshot,
-                   SaveCompletionAction completionAction =
-                       SaveCompletionAction::KeepOpen);
+                   WorkspaceOperationType operationType);
     void cancelFileOperations();
     bool startSaveAs(int index,
                      const QString& filePath,
-                     SaveCompletionAction completionAction =
-                         SaveCompletionAction::KeepOpen);
+                     WorkspaceOperationType operationType);
     void removeSession(int index);
     void handleLoadFinished(int operationId, const LoadResult& result);
     void handleSaveFinished(int operationId, const SaveResult& result);
@@ -114,22 +135,28 @@ private:
 private:
     static constexpr int MaxSessionCount = 4;
 
-    struct PendingFileOperation {
-        FileOperationKind kind = FileOperationKind::Load;
+    struct WorkspaceOperation {
+        enum class Stage {
+            AwaitingConfirmation,
+            Loading,
+            Saving
+        };
+
+        WorkspaceOperationType type =
+            WorkspaceOperationType::OpenFile;
+        Stage stage = Stage::AwaitingConfirmation;
         int operationId = -1;
-        QString filePath;
-        HeavyTaskToken taskToken;
+        int taskId = -1;
+        QString requestedFilePath;
+        QString taskFilePath;
         QPointer<EditorSession> session;
-        SaveCompletionAction completionAction = SaveCompletionAction::KeepOpen;
         qreal progress = 0.0;
     };
 
-    WorkspaceTaskGate m_taskGate;
-    AsyncTaskService m_asyncTaskService;
-    DocumentIO m_documentIO;
+    WorkspaceTaskManager m_taskManager;
     EditorClipboard m_clipboard;
     std::vector<std::unique_ptr<EditorSession>> m_sessions;
-    std::unique_ptr<PendingFileOperation> m_pendingFileOperation;
+    std::unique_ptr<WorkspaceOperation> m_operation;
     QTimer m_statusTimer;
     QString m_transientStatusMessage;
     bool m_shuttingDown = false;

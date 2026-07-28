@@ -1,6 +1,7 @@
 #pragma once
 
 #include "document/PersistentRope.h"
+#include "editing/EditorError.h"
 
 #include <QString>
 #include <QVector>
@@ -26,7 +27,7 @@ struct LoadResult {
     bool success = false;
     bool canceled = false;
     LoadedDocument document;
-    QString errorMessage;
+    EditorErrorCode error = EditorErrorCode::None;
 };
 
 struct SaveResult {
@@ -35,5 +36,5 @@ struct SaveResult {
     QString filePath;
     int savedRevision = -1;
     int savedContentStateId = -1;
-    QString errorMessage;
+    EditorErrorCode error = EditorErrorCode::None;
 };

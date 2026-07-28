@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editing/EditorError.h"
 #include "io/DocumentTransfer.h"
 
 #include <QObject>
@@ -13,7 +14,6 @@
 #include <atomic>
 #include <memory>
 
-class AsyncTaskService;
 class DocumentModel;
 class EditorClipboard;
 class EditCommand;
@@ -25,9 +25,7 @@ class ParserService;
 class QFont;
 class SearchState;
 class EditorWorkspace;
-class UndoManager;
-class WorkspaceTaskGate;
-class HeavyTaskToken;
+class WorkspaceTaskManager;
 class TextDecorationStore;
 struct EditorLayoutSnapshot;
 struct EditorViewConfig;
@@ -59,14 +57,12 @@ class EditorSession : public QObject {
     Q_PROPERTY(QString scrollSummary READ scrollSummary NOTIFY scrollSummaryChanged)
 
 public:
-    EditorSession(AsyncTaskService& async,
-                  WorkspaceTaskGate& taskGate,
+    EditorSession(WorkspaceTaskManager& taskManager,
                   EditorClipboard& clipboard,
                   QObject* parent = nullptr);
 #ifdef QT_TESTLIB_LIB
-    explicit EditorSession(AsyncTaskService* async = nullptr,
+    explicit EditorSession(WorkspaceTaskManager* taskManager = nullptr,
                            QObject* parent = nullptr,
-                           WorkspaceTaskGate* taskGate = nullptr,
                            EditorClipboard* clipboard = nullptr);
 #endif
     ~EditorSession() override;
@@ -159,7 +155,8 @@ public:
     Q_INVOKABLE void replaceAll(const QString& query, const QString& replacement);
 
 signals:
-    void repaintRequested();
+    void frameInvalidated();
+    void inputMethodStateChanged();
     void cursorChanged();
     void selectionChanged();
     void scrollChanged();
@@ -171,14 +168,15 @@ signals:
     void searchChanged();
     void historyChanged();
     void interactionEnabledChanged();
-    void errorOccurred(const QString& message);
+    void errorOccurred(EditorErrorCode error);
 
 private:
     friend class EditorWorkspace;
-    EditorSession(AsyncTaskService* async,
-                  WorkspaceTaskGate* taskGate,
-                  EditorClipboard* clipboard,
-                  QObject* parent);
+#ifndef QT_TESTLIB_LIB
+    EditorSession(WorkspaceTaskManager* taskManager,
+                  QObject* parent,
+                  EditorClipboard* clipboard);
+#endif
     void applyCommand(EditCommand command);
     void applyHistory(EditDirection direction);
     void finishEdit(const EditResult& result);
@@ -237,15 +235,11 @@ private:
     std::unique_ptr<EditorCursor> m_cursor;
     std::unique_ptr<EditorViewConfig> m_viewConfig;
     std::unique_ptr<EditorViewLayout> m_viewLayout;
-    std::unique_ptr<UndoManager> m_undoManager;
     std::unique_ptr<ParserService> m_parserService;
     std::unique_ptr<TextDecorationStore> m_decorationStore;
     std::unique_ptr<SearchState> m_searchState;
-    AsyncTaskService* m_async = nullptr;
-    WorkspaceTaskGate* m_taskGate = nullptr;
+    WorkspaceTaskManager* m_taskManager = nullptr;
     EditorClipboard* m_clipboard = nullptr;
-    std::shared_ptr<HeavyTaskToken> m_searchTaskToken;
-    std::shared_ptr<std::atomic_bool> m_searchCancelFlag;
     PendingSearch m_pendingSearch;
     QTimer m_searchRefreshTimer;
     QString m_preeditText;

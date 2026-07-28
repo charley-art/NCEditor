@@ -15,12 +15,12 @@ set(CORE_SOURCES
     src/session/EditorSession.cpp
     src/qmlitems/EditorViewItem.cpp
     src/io/DocumentIO.cpp
-    src/async/AsyncTaskService.cpp
     src/document/DocumentModel.cpp
     src/document/PersistentRope.cpp
     src/cursor/EditorCursor.cpp
+    src/editing/EditorError.cpp
     src/editing/EditorLimits.cpp
-    src/tasks/WorkspaceTaskGate.cpp
+    src/tasks/WorkspaceTaskManager.cpp
     src/clipboard/EditorClipboard.cpp
     src/commands/EditCommand.cpp
     src/commands/UndoManager.cpp
@@ -39,14 +39,14 @@ set(CORE_HEADERS
     src/qmlitems/EditorViewItem.h
     src/io/DocumentIO.h
     src/io/DocumentTransfer.h
-    src/async/AsyncTaskService.h
     src/document/DocumentModel.h
     src/document/PersistentRope.h
     src/document/TextDocumentReader.h
     src/cursor/EditorCursor.h
+    src/editing/EditorError.h
     src/editing/EditTypes.h
     src/editing/EditorLimits.h
-    src/tasks/WorkspaceTaskGate.h
+    src/tasks/WorkspaceTaskManager.h
     src/clipboard/EditorClipboard.h
     src/commands/EditCommand.h
     src/commands/UndoManager.h

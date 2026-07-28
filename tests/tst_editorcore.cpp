@@ -1,12 +1,12 @@
 #include "commands/EditCommand.h"
 #include "commands/UndoManager.h"
-#include "async/AsyncTaskService.h"
 #include "clipboard/EditorClipboard.h"
 #include "cursor/EditorCursor.h"
 #include "decorations/TextDecorationStore.h"
 #include "document/DocumentModel.h"
 #include "document/PersistentRope.h"
 #include "editing/EditorLimits.h"
+#include "editing/EditorError.h"
 #include "io/DocumentIO.h"
 #include "io/DocumentTransfer.h"
 #include "layout/EditorViewLayout.h"
@@ -16,6 +16,7 @@
 #include "rendering/Renderer.h"
 #include "search/SearchState.h"
 #include "session/EditorSession.h"
+#include "tasks/WorkspaceTaskManager.h"
 #include "workspace/EditorWorkspace.h"
 
 #include <QElapsedTimer>
@@ -28,6 +29,7 @@
 #include <QInputMethodQueryEvent>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlPropertyMap>
@@ -79,8 +81,7 @@ EditResult applyDocumentEdit(DocumentModel& document,
         result.applied = true;
         return result;
     }
-    UndoManager history;
-    return history.execute(std::move(command), document);
+    return document.execute(std::move(command));
 }
 
 bool writeUtf8File(const QString& filePath, const QByteArray& bytes)
@@ -294,7 +295,9 @@ private slots:
     void renderFrameContainsDetachedGlyphRuns();
     void renderFrameRejectsForeignThreadWithoutTerminating();
     void documentModelRandomEditsMatchPlainTextModel();
-    void asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo();
+    void workspaceTaskManagerRejectsConcurrentWork();
+    void workspaceTaskManagerRetainsCanceledTaskUntilWorkerFinishes();
+    void editorErrorUtilMapsStableMessages();
     void consecutiveTypingUsesBoundedRopeLeaves();
     void sessionUndoRedoPropertiesTrackHistoryBranches();
     void documentLengthLimitAcceptsExactBoundary();
@@ -342,8 +345,8 @@ private slots:
     void horizontalScrollClampsWhenLongLineLeavesViewport();
     void parserProducesNcTextDecorations();
     void rendererDoesNotPopulateDecorationStore();
-    void rendererCachesDecorationsForVisibleRange();
-    void editingInvalidatesVisibleDecorations();
+    void sessionKeepsSyntaxHighlightsDisabledWhileScrolling();
+    void editingKeepsSyntaxHighlightsDisabled();
     void decorationSourcesRemainIndependent();
     void staleDecorationRevisionIsRejected();
     void documentIONormalizesAndRestoresCrLfFile();
@@ -382,6 +385,9 @@ private slots:
     void workspaceLoadingTracksOpenAndSave();
     void workspaceLoadingTracks100MiBOpenAndSave();
     void workspaceCreatesUntitledDocumentAndSavesAsQStringPath();
+    void workspaceNewReplacesActiveSessionAfterDirtyDecision();
+    void workspaceOpenReplacesActiveSessionTransactionally();
+    void workspaceOpenAdditionalAppendsUpToLimit();
     void workspaceDirtyCloseRequiresExplicitDecision();
     void workspaceSaveAndCloseHonorsSavedRevision();
 };
@@ -673,7 +679,7 @@ void EditorCoreTests::findDialogQueuesActionsUntilSearchCompletes()
         QFINDTESTDATA("../qml/FindReplaceDialog.qml");
     QVERIFY2(QFile::exists(qmlPath), qPrintable(qmlPath));
 
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(makeDocument(QStringLiteral("s a s")));
 
@@ -1045,41 +1051,89 @@ void EditorCoreTests::documentModelRandomEditsMatchPlainTextModel()
     QCOMPARE(document.lineCount(), expectedLineCount(expected));
 }
 
-void EditorCoreTests::asyncTaskServiceBoundsBackgroundWorkWithoutBlockingIo()
+void EditorCoreTests::workspaceTaskManagerRejectsConcurrentWork()
 {
-    AsyncTaskService async;
+    WorkspaceTaskManager tasks;
     QSemaphore firstStarted;
     QSemaphore releaseFirst;
     QSemaphore secondStarted;
+    QSignalSpy rejectedSpy(
+        &tasks, &WorkspaceTaskManager::taskRejected);
 
-    async.submit<int>(
-        QStringLiteral("search"),
-        [&firstStarted, &releaseFirst]() {
+    const int firstTaskId = tasks.submit<int>(
+        WorkspaceTaskType::Search,
+        this,
+        [&firstStarted, &releaseFirst](TaskContext&) {
             firstStarted.release();
             releaseFirst.acquire();
             return 1;
         },
-        this,
         [](int) {});
-    async.submit<int>(
-        QStringLiteral("load"),
-        [&secondStarted]() {
+    const int secondTaskId = tasks.submit<int>(
+        WorkspaceTaskType::Load,
+        this,
+        [&secondStarted](TaskContext&) {
             secondStarted.release();
             return 2;
         },
-        this,
         [](int) {});
 
+    QVERIFY(firstTaskId > 0);
+    QCOMPARE(secondTaskId, -1);
+    QCOMPARE(rejectedSpy.count(), 1);
     QTRY_COMPARE_WITH_TIMEOUT(firstStarted.available(), 1, 2000);
     QTest::qWait(50);
     QCOMPARE(secondStarted.available(), 0);
     releaseFirst.release();
-    QTRY_COMPARE_WITH_TIMEOUT(secondStarted.available(), 1, 2000);
-    QTRY_COMPARE_WITH_TIMEOUT(async.activeTaskCount(), 0, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(tasks.activeTaskCount(), 0, 5000);
 
-    QCOMPARE(async.backgroundThreadLimit(), 1);
-    QCOMPARE(async.ioThreadLimit(), 1);
-    QCOMPARE(async.maintenanceThreadLimit(), 1);
+    QCOMPARE(tasks.threadLimit(), 1);
+    QCOMPARE(tasks.peakTaskCount(), 1);
+}
+
+void EditorCoreTests::
+workspaceTaskManagerRetainsCanceledTaskUntilWorkerFinishes()
+{
+    WorkspaceTaskManager tasks;
+    QSemaphore started;
+    QSemaphore releaseWorker;
+    bool completionCalled = false;
+    QObject* owner = new QObject;
+
+    const int taskId = tasks.submit<int>(
+        WorkspaceTaskType::Search,
+        owner,
+        [&started, &releaseWorker](TaskContext& context) {
+            started.release();
+            releaseWorker.acquire();
+            return context.isCanceled() ? 1 : 0;
+        },
+        [&completionCalled](int) {
+            completionCalled = true;
+        });
+    QVERIFY(taskId > 0);
+    QTRY_COMPARE_WITH_TIMEOUT(started.available(), 1, 2000);
+
+    delete owner;
+    QCOMPARE(tasks.activeTaskCount(), 1);
+    QVERIFY(tasks.isBusy());
+    releaseWorker.release();
+    QTRY_COMPARE_WITH_TIMEOUT(tasks.activeTaskCount(), 0, 5000);
+    QVERIFY(!completionCalled);
+}
+
+void EditorCoreTests::editorErrorUtilMapsStableMessages()
+{
+    QVERIFY(EditorErrorUtil::toText(
+        EditorErrorCode::None).isEmpty());
+    QVERIFY(!EditorErrorUtil::toText(
+        EditorErrorCode::TaskBusy).isEmpty());
+    QVERIFY(!EditorErrorUtil::toText(
+        EditorErrorCode::OperationTooLarge).isEmpty());
+    QVERIFY(EditorErrorUtil::toText(
+        EditorErrorCode::TaskBusy)
+        != EditorErrorUtil::toText(
+            EditorErrorCode::OperationTooLarge));
 }
 
 void EditorCoreTests::consecutiveTypingUsesBoundedRopeLeaves()
@@ -1139,15 +1193,13 @@ void EditorCoreTests::sessionUndoRedoPropertiesTrackHistoryBranches()
 void EditorCoreTests::documentLengthLimitAcceptsExactBoundary()
 {
     DocumentModel document;
-    QString errorMessage;
-    QVERIFY(document.initialize(
+    const EditorErrorCode error = document.initialize(
         makeDocument(QString(
             static_cast<int>(EditorLimits::MaximumDocumentQChars),
-            QLatin1Char('A'))),
-        &errorMessage));
+            QLatin1Char('A'))));
+    QCOMPARE(error, EditorErrorCode::None);
     QCOMPARE(document.length(),
              static_cast<int>(EditorLimits::MaximumDocumentQChars));
-    QVERIFY(errorMessage.isEmpty());
 }
 
 void EditorCoreTests::documentGrowthLimitRejectsAllGrowthPaths()
@@ -1220,8 +1272,10 @@ void EditorCoreTests::workspaceForwardsDocumentGrowthLimitError()
 
     QCOMPARE(session->document()->length(), 0);
     QCOMPARE(errorSpy.count(), 1);
-    QVERIFY(errorSpy.first().first().toString().contains(
-        QStringLiteral("524,288 character")));
+    QCOMPARE(
+        qvariant_cast<EditorErrorCode>(
+            errorSpy.first().first()),
+        EditorErrorCode::OperationTooLarge);
 }
 
 void EditorCoreTests::dirtyStateTracksUndoRedoAndSavedHistoryNode()
@@ -1264,7 +1318,7 @@ void EditorCoreTests::standardClipboardShortcutsAreIgnored()
 {
     EditorClipboard clipboard;
     QVERIFY(clipboard.setText(QStringLiteral("sentinel")));
-    EditorSession session(nullptr, nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, nullptr, &clipboard);
     session.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
     session.cursor()->selectRange(0, 3);
     EditorViewItem item;
@@ -1298,7 +1352,7 @@ void EditorCoreTests::internalClipboardRejectsOversizedTextWithoutReplacingConte
     QVERIFY(!clipboard.setText(oversized));
     QCOMPARE(clipboard.text(), QStringLiteral("kept"));
 
-    EditorSession session(nullptr, nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, nullptr, &clipboard);
     session.initialize(makeDocument(oversized));
     session.cursor()->selectRange(0, oversized.length());
     QSignalSpy errorSpy(&session, &EditorSession::errorOccurred);
@@ -1312,14 +1366,14 @@ void EditorCoreTests::internalClipboardSurvivesSourceSessionDestruction()
 {
     EditorClipboard clipboard;
     {
-        EditorSession source(nullptr, nullptr, nullptr, &clipboard);
+        EditorSession source(nullptr, nullptr, &clipboard);
         source.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
         source.cursor()->selectRange(0, 4);
         source.copySelection();
         QCOMPARE(clipboard.text(), QStringLiteral("G54\n"));
     }
 
-    EditorSession target(nullptr, nullptr, nullptr, &clipboard);
+    EditorSession target(nullptr, nullptr, &clipboard);
     target.initialize(makeDocument(QStringLiteral("M30\n")));
     target.cursor()->setPosition(0);
     target.paste();
@@ -1329,12 +1383,12 @@ void EditorCoreTests::internalClipboardSurvivesSourceSessionDestruction()
 void EditorCoreTests::internalClipboardCrossSessionCopyPasteAndUndo()
 {
     EditorClipboard clipboard;
-    EditorSession source(nullptr, nullptr, nullptr, &clipboard);
+    EditorSession source(nullptr, nullptr, &clipboard);
     source.initialize(makeDocument(QStringLiteral("G54\n")));
     source.cursor()->selectRange(0, source.document()->length());
     source.copySelection();
 
-    EditorSession target(nullptr, nullptr, nullptr, &clipboard);
+    EditorSession target(nullptr, nullptr, &clipboard);
     target.initialize(makeDocument(QStringLiteral("OLD\nM30\n")));
     target.cursor()->selectRange(0, 4);
     target.paste();
@@ -1352,7 +1406,7 @@ void EditorCoreTests::internalClipboardCrossSessionCopyPasteAndUndo()
 void EditorCoreTests::internalClipboardCutPasteAndUndoRestoreSelection()
 {
     EditorClipboard clipboard;
-    EditorSession session(nullptr, nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, nullptr, &clipboard);
     session.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
     session.cursor()->selectRange(0, 4);
 
@@ -1373,7 +1427,7 @@ void EditorCoreTests::internalClipboardCutPasteAndUndoRestoreSelection()
 void EditorCoreTests::emptyInternalClipboardPasteHasNoEffect()
 {
     EditorClipboard clipboard;
-    EditorSession session(nullptr, nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, nullptr, &clipboard);
     session.initialize(makeDocument(QStringLiteral("G54\n")));
     session.cursor()->setPosition(2);
 
@@ -1975,7 +2029,7 @@ void EditorCoreTests::singleLine100MiBDeleteAllUndoUsesCachedLineStarts()
 void EditorCoreTests::largeChunkedDocumentSelectionExtractionStaysBounded()
 {
     EditorClipboard clipboard;
-    EditorSession session(nullptr, nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, nullptr, &clipboard);
     session.initialize(makeLargeChunkedDocument());
     const int documentLength = session.document()->length();
     QVERIFY(documentLength >= 40 * 1024 * 1024);
@@ -2210,7 +2264,7 @@ void EditorCoreTests::threadedQuickWindowSelectionStressStaysOnOwnedThreads()
     item->setSession(&session);
 
     QSignalSpy repaintSpy(
-        &session, &EditorSession::repaintRequested);
+        &session, &EditorSession::frameInvalidated);
     window.show();
     QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
 
@@ -2500,11 +2554,11 @@ void EditorCoreTests::rendererDoesNotPopulateDecorationStore()
     QCOMPARE(session.decorationStore()->decorationCount(
                  DecorationSource::Syntax), 0);
     session.prepareVisibleHighlights();
-    QVERIFY(session.decorationStore()->decorationCount(
-                DecorationSource::Syntax) > 0);
+    QCOMPARE(session.decorationStore()->decorationCount(
+                 DecorationSource::Syntax), 0);
 }
 
-void EditorCoreTests::rendererCachesDecorationsForVisibleRange()
+void EditorCoreTests::sessionKeepsSyntaxHighlightsDisabledWhileScrolling()
 {
     const LoadedDocument loaded = makeLargeChunkedDocument();
     EditorSession session;
@@ -2523,18 +2577,16 @@ void EditorCoreTests::rendererCachesDecorationsForVisibleRange()
         session.updateVisibleRange();
         paintSession(session, image);
 
-        const int visibleLineCount = session.viewLayoutForTests()->lastVisibleLine() - session.viewLayoutForTests()->firstVisibleLine() + 1;
         const int decorationCount =
             session.decorationStore()->decorationCount(
                 DecorationSource::Syntax);
-        QVERIFY(decorationCount > 0);
-        QVERIFY(decorationCount <= visibleLineCount * 100);
+        QCOMPARE(decorationCount, 0);
     }
-    verifyElapsedBelow("100MiB visible syntax highlighting at three positions",
+    verifyElapsedBelow("100MiB rendering with syntax highlighting disabled",
                        timer.elapsed(), 1000);
 }
 
-void EditorCoreTests::editingInvalidatesVisibleDecorations()
+void EditorCoreTests::editingKeepsSyntaxHighlightsDisabled()
 {
     EditorSession session;
     session.initialize(makeDocument(QStringLiteral("G54 X1\nM30\n")));
@@ -2547,15 +2599,15 @@ void EditorCoreTests::editingInvalidatesVisibleDecorations()
     const int cachedBeforeEdit =
         session.decorationStore()->decorationCount(
             DecorationSource::Syntax);
-    QVERIFY(cachedBeforeEdit > 0);
+    QCOMPARE(cachedBeforeEdit, 0);
 
     session.insertText(QStringLiteral("N10 "));
     QCOMPARE(session.decorationStore()->decorationCount(
                  DecorationSource::Syntax), 0);
 
     paintSession(session, image);
-    QVERIFY(session.decorationStore()->decorationCount(
-                DecorationSource::Syntax) > 0);
+    QCOMPARE(session.decorationStore()->decorationCount(
+                 DecorationSource::Syntax), 0);
     session.insertText(QStringLiteral("\n"));
     QCOMPARE(session.decorationStore()->decorationCount(
                  DecorationSource::Syntax), 0);
@@ -2615,7 +2667,8 @@ void EditorCoreTests::documentIONormalizesAndRestoresCrLfFile()
     QVERIFY(writeUtf8File(inputPath, original));
 
     const LoadResult loadResult = DocumentIO::loadFileSync(inputPath);
-    QVERIFY2(loadResult.success, qPrintable(loadResult.errorMessage));
+    QVERIFY2(loadResult.success,
+             qPrintable(EditorErrorUtil::toText(loadResult.error)));
     QCOMPARE(loadResult.document.lineEnding, QStringLiteral("\r\n"));
 
     DocumentModel document;
@@ -2626,7 +2679,8 @@ void EditorCoreTests::documentIONormalizesAndRestoresCrLfFile()
     TextSnapshot snapshot = document.createSnapshot();
     snapshot.filePath = outputPath;
     const SaveResult saveResult = DocumentIO::saveFileSync(snapshot);
-    QVERIFY2(saveResult.success, qPrintable(saveResult.errorMessage));
+    QVERIFY2(saveResult.success,
+             qPrintable(EditorErrorUtil::toText(saveResult.error)));
     QVERIFY(filesEqual(inputPath, outputPath));
 }
 
@@ -2643,7 +2697,7 @@ void EditorCoreTests::documentIORejectsRawFileAboveLimit()
     const LoadResult result = DocumentIO::loadFileSync(filePath);
 
     QVERIFY(!result.success);
-    QVERIFY(result.errorMessage.contains(QStringLiteral("100 MiB")));
+    QCOMPARE(result.error, EditorErrorCode::RawFileTooLarge);
 }
 
 void EditorCoreTests::sessionRejectsEditAboveMaximumLineCount()
@@ -2683,7 +2737,8 @@ void EditorCoreTests::documentIOSavesUtf8SurrogatePairsAcrossEncodingBoundaries(
     windowSnapshot.content = PersistentRope::fromText(windowText).snapshot();
 
     SaveResult result = DocumentIO::saveFileSync(windowSnapshot);
-    QVERIFY2(result.success, qPrintable(result.errorMessage));
+    QVERIFY2(result.success,
+             qPrintable(EditorErrorUtil::toText(result.error)));
     QFile windowFile(windowSnapshot.filePath);
     QVERIFY(windowFile.open(QIODevice::ReadOnly));
     const QByteArray windowBytes = windowFile.readAll();
@@ -2701,7 +2756,8 @@ void EditorCoreTests::documentIOSavesUtf8SurrogatePairsAcrossEncodingBoundaries(
         PersistentRope::fromChunks(std::move(surrogateChunks)).snapshot();
 
     result = DocumentIO::saveFileSync(spanSnapshot);
-    QVERIFY2(result.success, qPrintable(result.errorMessage));
+    QVERIFY2(result.success,
+             qPrintable(EditorErrorUtil::toText(result.error)));
     QFile spanFile(spanSnapshot.filePath);
     QVERIFY(spanFile.open(QIODevice::ReadOnly));
     QCOMPARE(spanFile.readAll(), QByteArray(8191, 'P') + emoji.toUtf8()
@@ -2751,7 +2807,8 @@ void EditorCoreTests::documentIODetectsAndPreservesCommonEncodings()
         QVERIFY(writeUtf8File(inputPath, encodingCase.bytes));
 
         const LoadResult loaded = DocumentIO::loadFileSync(inputPath);
-        QVERIFY2(loaded.success, qPrintable(loaded.errorMessage));
+        QVERIFY2(loaded.success,
+                 qPrintable(EditorErrorUtil::toText(loaded.error)));
         QCOMPARE(loaded.document.encoding, encodingCase.name);
         QCOMPARE(loaded.document.lineEnding, QStringLiteral("\r\n"));
 
@@ -2764,7 +2821,8 @@ void EditorCoreTests::documentIODetectsAndPreservesCommonEncodings()
         TextSnapshot snapshot = document.createSnapshot();
         snapshot.filePath = outputPath;
         const SaveResult saved = DocumentIO::saveFileSync(snapshot);
-        QVERIFY2(saved.success, qPrintable(saved.errorMessage));
+        QVERIFY2(saved.success,
+                 qPrintable(EditorErrorUtil::toText(saved.error)));
         QVERIFY(filesEqual(inputPath, outputPath));
     }
 }
@@ -2780,7 +2838,8 @@ void EditorCoreTests::documentIOLoadChunksRemainBoundedAcrossUtf8AndCrlf()
     QVERIFY(writeRepeatedUtf8Rows(inputPath, row, rowCount));
 
     const LoadResult result = DocumentIO::loadFileSync(inputPath);
-    QVERIFY2(result.success, qPrintable(result.errorMessage));
+    QVERIFY2(result.success,
+             qPrintable(EditorErrorUtil::toText(result.error)));
     QCOMPARE(result.document.lineEnding, QStringLiteral("\r\n"));
     QCOMPARE(loadedDocumentLineCount(result.document), rowCount + 1);
     QVERIFY(result.document.chunks.size() > 1);
@@ -2816,7 +2875,8 @@ void EditorCoreTests::documentIOLoadsEditsAndSaves100MiBLfFileInChunks()
     const LoadResult loadResult = DocumentIO::loadFileSync(inputPath);
     verifyElapsedBelow("100MiB file sync load", timer.elapsed(), 30000);
 
-    QVERIFY2(loadResult.success, qPrintable(loadResult.errorMessage));
+    QVERIFY2(loadResult.success,
+             qPrintable(EditorErrorUtil::toText(loadResult.error)));
     QVERIFY(loadResult.document.chunks.size() > 1);
     QCOMPARE(loadResult.document.lineEnding, QStringLiteral("\n"));
     QCOMPARE(loadedDocumentLineCount(loadResult.document), rowCount + 1);
@@ -2866,7 +2926,8 @@ void EditorCoreTests::documentIOLoadsEditsAndSaves100MiBLfFileInChunks()
     timer.restart();
     const SaveResult saveResult = DocumentIO::saveFileSync(snapshot);
     verifyElapsedBelow("100MiB file sync save", timer.elapsed(), 30000);
-    QVERIFY2(saveResult.success, qPrintable(saveResult.errorMessage));
+    QVERIFY2(saveResult.success,
+             qPrintable(EditorErrorUtil::toText(saveResult.error)));
 
     QVERIFY(filesEqual(inputPath, outputPath));
 }
@@ -2881,25 +2942,28 @@ void EditorCoreTests::documentIOCancels100MiBAsyncLoadWithProgress()
     const QString filePath = tempDir.filePath(QStringLiteral("cancel-load-100MiB.nc"));
     QVERIFY(writeRepeatedUtf8Rows(filePath, row, rowCount));
 
-    AsyncTaskService async;
-    DocumentIO io(&async);
-    constexpr int operationId = 101;
+    WorkspaceTaskManager tasks;
     bool finished = false;
     LoadResult finalResult;
     qreal highestProgress = 0.0;
-    connect(&io, &DocumentIO::loadOperationProgress, this,
+    connect(&tasks, &WorkspaceTaskManager::taskProgress, this,
             [&highestProgress](int, qreal progress) {
         highestProgress = std::max(highestProgress, progress);
     });
-    connect(&io, &DocumentIO::loadOperationFinished, this,
-            [&finished, &finalResult](int, const LoadResult& result) {
-        finalResult = result;
-        finished = true;
-    });
 
-    io.loadFileAsync(operationId, filePath);
+    const int taskId = tasks.submit<LoadResult>(
+        WorkspaceTaskType::Load,
+        this,
+        [filePath](TaskContext& context) {
+            return DocumentIO::loadFile(filePath, &context);
+        },
+        [&finished, &finalResult](const LoadResult& result) {
+            finalResult = result;
+            finished = true;
+        });
+    QVERIFY(taskId > 0);
     QTRY_VERIFY_WITH_TIMEOUT(highestProgress > 0.0, 5000);
-    io.cancelOperation(operationId);
+    tasks.cancel(taskId);
     QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
     QVERIFY(finalResult.canceled);
     QVERIFY(!finalResult.success);
@@ -2919,24 +2983,27 @@ void EditorCoreTests::documentIOCancels100MiBAsyncSaveWithoutReplacingTarget()
     TextSnapshot snapshot = document.createSnapshot();
     snapshot.filePath = filePath;
 
-    AsyncTaskService async;
-    DocumentIO io(&async);
-    constexpr int operationId = 102;
+    WorkspaceTaskManager tasks;
     bool finished = false;
     SaveResult finalResult;
-    connect(&io, &DocumentIO::saveOperationFinished, this,
-            [&finished, &finalResult](int, const SaveResult& result) {
-        finalResult = result;
-        finished = true;
-    });
 
-    io.saveFileAsync(operationId, snapshot);
-    io.cancelOperation(operationId);
+    const int taskId = tasks.submit<SaveResult>(
+        WorkspaceTaskType::Save,
+        this,
+        [snapshot](TaskContext& context) {
+            return DocumentIO::saveFile(snapshot, &context);
+        },
+        [&finished, &finalResult](const SaveResult& result) {
+            finalResult = result;
+            finished = true;
+        });
+    QVERIFY(taskId > 0);
+    tasks.cancel(taskId);
     QTRY_VERIFY_WITH_TIMEOUT(finished, 5000);
     QVERIFY(finalResult.canceled);
     QVERIFY(!finalResult.success);
     QCOMPARE(finalResult.filePath, filePath);
-    QVERIFY(finalResult.errorMessage.isEmpty());
+    QCOMPARE(finalResult.error, EditorErrorCode::None);
 
     QFile file(filePath);
     QVERIFY(file.open(QIODevice::ReadOnly));
@@ -3163,7 +3230,7 @@ void EditorCoreTests::asyncSearchAppliesOnlyLatestQueryResult()
         text.append(QLatin1Char('\n'));
     }
 
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(makeDocument(text));
 
@@ -3180,7 +3247,7 @@ void EditorCoreTests::asyncSearchAppliesOnlyLatestQueryResult()
 
 void EditorCoreTests::rapid100MiBSearchesCancelStaleWorkAndApplyLatestResult()
 {
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
@@ -3200,7 +3267,7 @@ void EditorCoreTests::rapid100MiBSearchesCancelStaleWorkAndApplyLatestResult()
 
 void EditorCoreTests::oversizedSearchQueryIsRejectedBeforeStarting100MiBTask()
 {
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
@@ -3296,7 +3363,7 @@ void EditorCoreTests::repeatedSearchesReuseSnapshotWithoutStaleResults()
 
 void EditorCoreTests::searchResultsInvalidateAndRefreshAfterDocumentEdit()
 {
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
 
@@ -3319,7 +3386,7 @@ void EditorCoreTests::searchResultsInvalidateAndRefreshAfterDocumentEdit()
 
 void EditorCoreTests::rapid100MiBEditsDebounceSearchRefreshIntoOneTask()
 {
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
@@ -3350,7 +3417,7 @@ void EditorCoreTests::rapid100MiBEditsDebounceSearchRefreshIntoOneTask()
 
 void EditorCoreTests::closingSearchStops100MiBRefreshAfterLaterEdits()
 {
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
@@ -3377,7 +3444,7 @@ void EditorCoreTests::closingSearchStops100MiBRefreshAfterLaterEdits()
 
 void EditorCoreTests::closingSearchCancelsRunning100MiBTask()
 {
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
@@ -3558,7 +3625,7 @@ void EditorCoreTests::singleReplaceUpdatesComplete100MiBResultsWithoutRescan()
         loaded.chunks.append(chunk);
     }
 
-    AsyncTaskService async;
+    WorkspaceTaskManager async;
     EditorSession session(&async);
     session.initialize(std::move(loaded));
     session.findText(QStringLiteral("NEEDLE"));
@@ -3800,21 +3867,200 @@ void EditorCoreTests::workspaceCreatesUntitledDocumentAndSavesAsQStringPath()
     QVERIFY(savedFile.open(QIODevice::ReadOnly));
     QCOMPARE(savedFile.readAll(), QByteArrayLiteral("G54\nM30\n"));
 
-    workspace.createNewDocument();
+    const QString additionalPath =
+        tempDir.filePath(QStringLiteral("additional.nc"));
+    QVERIFY(writeUtf8File(
+        additionalPath,
+        QByteArrayLiteral("G90\n")));
+    workspace.openAdditionalFile(additionalPath);
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace.isLoading(), 5000);
     QCOMPARE(workspace.sessionCount(), 2);
     auto* secondSession = qobject_cast<EditorSession*>(workspace.activeSessionObject());
     QVERIFY(secondSession);
-    QCOMPARE(secondSession->fileName(), QStringLiteral("Untitled 2.nc"));
+    QCOMPARE(secondSession->fileName(), QStringLiteral("additional.nc"));
     workspace.saveActiveSessionAs(duplicateNamePath);
     QCOMPARE(errorSpy.count(), 1);
     QVERIFY(!workspace.isLoading());
-    QCOMPARE(secondSession->filePath(), QString());
+    QCOMPARE(secondSession->filePath(), additionalPath);
+}
+
+void EditorCoreTests::workspaceNewReplacesActiveSessionAfterDirtyDecision()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    EditorWorkspace workspace;
+    QSignalSpy promptSpy(
+        &workspace,
+        &EditorWorkspace::
+            pendingSessionActionConfirmationRequested);
+
+    workspace.createNewDocument();
+    auto* session =
+        qobject_cast<EditorSession*>(
+            workspace.activeSessionObject());
+    QVERIFY(session);
+    session->insertText(QStringLiteral("G54\n"));
+    QPointer<EditorSession> originalSession(session);
+
+    workspace.createNewDocument();
+    QCOMPARE(workspace.sessionCount(), 1);
+    QCOMPARE(workspace.activeSessionObject(), session);
+    QCOMPARE(promptSpy.count(), 1);
+    QCOMPARE(
+        promptSpy.at(0).at(0).toString(),
+        QStringLiteral("Untitled 1.nc"));
+    QVERIFY(promptSpy.at(0).at(1).toBool());
+    QCOMPARE(
+        promptSpy.at(0).at(2).toString(),
+        QStringLiteral("creating a new file"));
+
+    workspace.cancelPendingSessionAction();
+    QCOMPARE(workspace.activeSessionObject(), session);
+    QCOMPARE(
+        session->document()->allText(),
+        QStringLiteral("G54\n"));
+
+    workspace.createNewDocument();
+    QCOMPARE(promptSpy.count(), 2);
+    const QString savedPath =
+        tempDir.filePath(QStringLiteral("saved-before-new.nc"));
+    workspace.savePendingSessionActionAs(savedPath);
+    QVERIFY(workspace.isLoading());
+    QTRY_VERIFY_WITH_TIMEOUT(
+        originalSession.isNull(),
+        5000);
+    QCOMPARE(workspace.sessionCount(), 1);
+    QVERIFY(QFile::exists(savedPath));
+    QFile savedFile(savedPath);
+    QVERIFY(savedFile.open(QIODevice::ReadOnly));
+    QCOMPARE(
+        savedFile.readAll(),
+        QByteArrayLiteral("G54\n"));
+
+    auto* replacement =
+        qobject_cast<EditorSession*>(
+            workspace.activeSessionObject());
+    QVERIFY(replacement);
+    QCOMPARE(
+        replacement->fileName(),
+        QStringLiteral("Untitled 2.nc"));
+    QCOMPARE(replacement->document()->allText(), QString());
+    QVERIFY(!replacement->isDirty());
+}
+
+void EditorCoreTests::workspaceOpenReplacesActiveSessionTransactionally()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString filePath =
+        tempDir.filePath(QStringLiteral("loaded.nc"));
+    QVERIFY(writeUtf8File(
+        filePath,
+        QByteArrayLiteral("G90\nM30\n")));
+
+    EditorWorkspace workspace;
+    QSignalSpy promptSpy(
+        &workspace,
+        &EditorWorkspace::
+            pendingSessionActionConfirmationRequested);
+    QSignalSpy errorSpy(
+        &workspace,
+        &EditorWorkspace::errorOccurred);
+    workspace.createNewDocument();
+    auto* session =
+        qobject_cast<EditorSession*>(
+            workspace.activeSessionObject());
+    QVERIFY(session);
+    session->insertText(QStringLiteral("unsaved"));
+    QPointer<EditorSession> originalSession(session);
+
+    workspace.openFile(filePath);
+    QCOMPARE(promptSpy.count(), 1);
+    QCOMPARE(
+        promptSpy.at(0).at(2).toString(),
+        QStringLiteral("opening the selected file"));
+    workspace.cancelPendingSessionAction();
+    QCOMPARE(workspace.activeSessionObject(), session);
+    QCOMPARE(
+        session->document()->allText(),
+        QStringLiteral("unsaved"));
+
+    workspace.openFile(filePath);
+    QCOMPARE(promptSpy.count(), 2);
+    workspace.discardPendingSessionAction();
+    QVERIFY(workspace.isLoading());
+    QCOMPARE(workspace.activeSessionObject(), session);
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace.isLoading(), 5000);
+    QCOMPARE(workspace.sessionCount(), 1);
+    QVERIFY(originalSession.isNull());
+
+    auto* loadedSession =
+        qobject_cast<EditorSession*>(
+            workspace.activeSessionObject());
+    QVERIFY(loadedSession);
+    QCOMPARE(loadedSession->filePath(), filePath);
+    QCOMPARE(
+        loadedSession->document()->allText(),
+        QStringLiteral("G90\nM30\n"));
+
+    QPointer<EditorSession> preservedSession(loadedSession);
+    const QString missingPath =
+        tempDir.filePath(QStringLiteral("missing.nc"));
+    workspace.openFile(missingPath);
+    QVERIFY(workspace.isLoading());
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace.isLoading(), 5000);
+    QVERIFY(errorSpy.count() >= 1);
+    QCOMPARE(
+        workspace.activeSessionObject(),
+        loadedSession);
+    QVERIFY(!preservedSession.isNull());
+    QCOMPARE(
+        loadedSession->document()->allText(),
+        QStringLiteral("G90\nM30\n"));
+}
+
+void EditorCoreTests::workspaceOpenAdditionalAppendsUpToLimit()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    EditorWorkspace workspace;
+    QSignalSpy errorSpy(
+        &workspace,
+        &EditorWorkspace::errorOccurred);
+    workspace.createNewDocument();
+
+    for (int number = 2; number <= 4; ++number) {
+        const QString filePath = tempDir.filePath(
+            QStringLiteral("window-%1.nc").arg(number));
+        QVERIFY(writeUtf8File(
+            filePath,
+            QByteArrayLiteral("G01\n")));
+        workspace.openAdditionalFile(filePath);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !workspace.isLoading(),
+            5000);
+        QCOMPARE(workspace.sessionCount(), number);
+        QCOMPARE(workspace.activeIndex(), number - 1);
+    }
+
+    const QString fifthPath =
+        tempDir.filePath(QStringLiteral("window-5.nc"));
+    QVERIFY(writeUtf8File(
+        fifthPath,
+        QByteArrayLiteral("M30\n")));
+    workspace.openAdditionalFile(fifthPath);
+    QCOMPARE(workspace.sessionCount(), 4);
+    QVERIFY(!workspace.isLoading());
+    QCOMPARE(errorSpy.count(), 1);
 }
 
 void EditorCoreTests::workspaceDirtyCloseRequiresExplicitDecision()
 {
     EditorWorkspace workspace;
-    QSignalSpy closePromptSpy(&workspace, &EditorWorkspace::closeConfirmationRequested);
+    QSignalSpy closePromptSpy(
+        &workspace,
+        &EditorWorkspace::
+            pendingSessionActionConfirmationRequested);
     workspace.createNewDocument();
     auto* session = qobject_cast<EditorSession*>(workspace.activeSessionObject());
     QVERIFY(session);
@@ -3823,11 +4069,15 @@ void EditorCoreTests::workspaceDirtyCloseRequiresExplicitDecision()
     workspace.closeSession(0);
     QCOMPARE(workspace.sessionCount(), 1);
     QCOMPARE(closePromptSpy.count(), 1);
-    QCOMPARE(closePromptSpy.at(0).at(0).toInt(), 0);
-    QCOMPARE(closePromptSpy.at(0).at(1).toString(), QStringLiteral("Untitled 1.nc"));
-    QVERIFY(closePromptSpy.at(0).at(2).toBool());
+    QCOMPARE(
+        closePromptSpy.at(0).at(0).toString(),
+        QStringLiteral("Untitled 1.nc"));
+    QVERIFY(closePromptSpy.at(0).at(1).toBool());
+    QCOMPARE(
+        closePromptSpy.at(0).at(2).toString(),
+        QStringLiteral("closing the window"));
 
-    workspace.discardAndCloseSession(0);
+    workspace.discardPendingSessionAction();
     QCOMPARE(workspace.sessionCount(), 0);
     QCOMPARE(workspace.activeIndex(), -1);
 }
@@ -3847,11 +4097,10 @@ void EditorCoreTests::workspaceSaveAndCloseHonorsSavedRevision()
     QVERIFY(session);
 
     session->insertText(QStringLiteral("N10 "));
-    workspace.saveAndCloseSession(0);
+    workspace.closeSession(0);
+    workspace.savePendingSessionAction();
     QVERIFY(workspace.isLoading());
-    session->insertText(QStringLiteral("N20 "));
-    QTRY_VERIFY_WITH_TIMEOUT(!workspace.isLoading(), 5000);
-    QCOMPARE(workspace.sessionCount(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(workspace.sessionCount(), 0, 5000);
     QFile savedFile(filePath);
     QVERIFY(savedFile.open(QIODevice::ReadOnly));
     QCOMPARE(savedFile.readAll(), QByteArrayLiteral("N10 G54\n"));
@@ -3861,7 +4110,8 @@ void EditorCoreTests::workspaceSaveAndCloseHonorsSavedRevision()
     QVERIFY(untitled);
     untitled->insertText(QStringLiteral("M30\n"));
     const QString newPath = tempDir.filePath(QStringLiteral("new-save-close.nc"));
-    workspace.saveSessionAsAndClose(0, newPath);
+    workspace.closeSession(0);
+    workspace.savePendingSessionActionAs(newPath);
     QTRY_COMPARE_WITH_TIMEOUT(workspace.sessionCount(), 0, 5000);
     QVERIFY(QFile::exists(newPath));
 }

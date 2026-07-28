@@ -5,8 +5,7 @@
 #include <QString>
 #include <QVector>
 
-#include <atomic>
-#include <memory>
+class TaskContext;
 
 enum class SearchDirection {
     Forward,
@@ -45,19 +44,19 @@ class SearchEngine {
 public:
     static SearchResult findAll(
         const SearchRequest& request,
-        const std::shared_ptr<std::atomic_bool>& cancelFlag = {});
+        TaskContext* context = nullptr);
     static SearchResult findOne(
         const SearchRequest& request,
         SearchDirection direction,
         int anchorOffset,
         bool wrap,
-        const std::shared_ptr<std::atomic_bool>& cancelFlag = {});
+        TaskContext* context = nullptr);
     static SearchResult findWindow(
         const SearchRequest& request,
         SearchDirection direction,
         int anchorOffset,
         bool wrap,
-        const std::shared_ptr<std::atomic_bool>& cancelFlag = {});
+        TaskContext* context = nullptr);
     static QVector<SearchMatch> findInRange(
         const TextSnapshot& snapshot,
         const QString& query,

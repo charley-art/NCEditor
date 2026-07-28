@@ -1,13 +1,14 @@
 #include "search/SearchEngine.h"
+#include "tasks/WorkspaceTaskManager.h"
 
 #include <algorithm>
 #include <deque>
 
 namespace {
 
-bool isCanceled(const std::shared_ptr<std::atomic_bool>& flag)
+bool isCanceled(TaskContext* context)
 {
-    return flag && flag->load(std::memory_order_relaxed);
+    return context && context->isCanceled();
 }
 
 QString foldedText(const QString& text)
@@ -57,7 +58,7 @@ SearchRequest rangedRequest(const SearchRequest& request,
 template <typename Visitor>
 void scanMatches(
     const SearchRequest& request,
-    const std::shared_ptr<std::atomic_bool>& cancelFlag,
+    TaskContext* context,
     Visitor visitor,
     bool* canceled)
 {
@@ -67,7 +68,7 @@ void scanMatches(
     if (request.query.isEmpty()) {
         return;
     }
-    if (isCanceled(cancelFlag)) {
+    if (isCanceled(context)) {
         if (canceled) {
             *canceled = true;
         }
@@ -109,7 +110,7 @@ void scanMatches(
                  ++index) {
                 const int globalOffset = chunkOffset + index;
                 if (((globalOffset - rangeStart) & 16383) == 0
-                    && isCanceled(cancelFlag)) {
+                    && isCanceled(context)) {
                     if (canceled) {
                         *canceled = true;
                     }
@@ -146,7 +147,7 @@ void scanMatches(
             expectedOffset = chunkOffset + localEnd;
         });
 
-    if (isCanceled(cancelFlag) && canceled) {
+    if (isCanceled(context) && canceled) {
         *canceled = true;
     }
 }
@@ -166,7 +167,7 @@ QVector<SearchMatch> vectorFromDeque(
 
 SearchResult SearchEngine::findAll(
     const SearchRequest& request,
-    const std::shared_ptr<std::atomic_bool>& cancelFlag)
+    TaskContext* context)
 {
     SearchResult result = initialResult(request);
     if (request.query.isEmpty()) {
@@ -199,7 +200,7 @@ SearchResult SearchEngine::findAll(
     bool canceled = false;
     scanMatches(
         request,
-        cancelFlag,
+        context,
         [&](const SearchMatch& match) {
             const int ordinal = totalCount++;
             if (!hasFirstMatch) {
@@ -283,7 +284,7 @@ SearchResult SearchEngine::findWindow(
     SearchDirection direction,
     int anchorOffset,
     bool wrap,
-    const std::shared_ptr<std::atomic_bool>& cancelFlag)
+    TaskContext* context)
 {
     SearchResult result = initialResult(request);
     const int documentLength =
@@ -302,7 +303,7 @@ SearchResult SearchEngine::findWindow(
             scanMatches(
                 rangedRequest(
                     request, startOffset, endOffset),
-                cancelFlag,
+                context,
                 [&](const SearchMatch& match) {
                     result.matches.append(match);
                     return result.matches.size() < maximum;
@@ -315,7 +316,7 @@ SearchResult SearchEngine::findWindow(
             scanMatches(
                 rangedRequest(
                     request, startOffset, endOffset),
-                cancelFlag,
+                context,
                 [&](const SearchMatch& match) {
                     if (static_cast<int>(retained.size())
                         == maximum) {
@@ -365,7 +366,7 @@ SearchResult SearchEngine::findOne(
     SearchDirection direction,
     int anchorOffset,
     bool wrap,
-    const std::shared_ptr<std::atomic_bool>& cancelFlag)
+    TaskContext* context)
 {
     SearchRequest single = request;
     single.maximumStoredMatches = 1;
@@ -374,7 +375,7 @@ SearchResult SearchEngine::findOne(
         direction,
         anchorOffset,
         wrap,
-        cancelFlag);
+        context);
 }
 
 QVector<SearchMatch> SearchEngine::findInRange(

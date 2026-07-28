@@ -1,6 +1,7 @@
 #include "document/DocumentModel.h"
 
 #include "commands/EditCommand.h"
+#include "commands/UndoManager.h"
 #include "editing/EditorLimits.h"
 
 #include <QFileInfo>
@@ -11,13 +12,18 @@
 
 DocumentModel::DocumentModel(QObject* parent)
     : QObject(parent)
+    , m_undoManager(new UndoManager)
 {
 }
 
-bool DocumentModel::initialize(LoadedDocument loaded, QString* errorMessage)
+DocumentModel::~DocumentModel() = default;
+
+EditorErrorCode DocumentModel::initialize(LoadedDocument loaded)
 {
-    if (!validateInitialDocument(loaded, errorMessage)) {
-        return false;
+    const EditorErrorCode validation =
+        validateInitialDocument(loaded);
+    if (validation != EditorErrorCode::None) {
+        return validation;
     }
     m_filePath = loaded.filePath;
     m_displayName = loaded.displayName.isEmpty()
@@ -32,16 +38,43 @@ bool DocumentModel::initialize(LoadedDocument loaded, QString* errorMessage)
     m_contentStateId = 0;
     m_savedContentStateId = 0;
     m_nextContentStateId = 1;
+    m_undoManager->clear();
     if (m_text.nodeCount() > EditorLimits::MaximumRopeNodeCount) {
         m_text = PersistentRope();
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "Unable to open file: document storage is too fragmented.");
-        }
-        return false;
+        return EditorErrorCode::StorageTooFragmented;
     }
     emit dirtyChanged();
-    return true;
+    return EditorErrorCode::None;
+}
+
+EditResult DocumentModel::execute(EditCommand command)
+{
+    return m_undoManager->execute(std::move(command), *this);
+}
+
+EditResult DocumentModel::undo()
+{
+    return m_undoManager->undo(*this);
+}
+
+EditResult DocumentModel::redo()
+{
+    return m_undoManager->redo(*this);
+}
+
+bool DocumentModel::canUndo() const
+{
+    return m_undoManager->canUndo();
+}
+
+bool DocumentModel::canRedo() const
+{
+    return m_undoManager->canRedo();
+}
+
+void DocumentModel::clearHistory()
+{
+    m_undoManager->clear();
 }
 
 int DocumentModel::length() const
@@ -186,20 +219,21 @@ bool DocumentModel::applyCommand(const EditCommand& command,
                                  EditDirection direction,
                                  int targetContentStateId,
                                  DocumentChange* change,
-                                 QString* errorMessage)
+                                 EditorErrorCode* error)
 {
+    if (error) {
+        *error = EditorErrorCode::None;
+    }
     if (command.m_changes.isEmpty()) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "There is no text change to apply.");
+        if (error) {
+            *error = EditorErrorCode::EmptyEdit;
         }
         return false;
     }
     if (command.operationQChars()
         > EditorLimits::MaximumInteractiveQChars) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "Operation exceeds the 524,288 character limit.");
+        if (error) {
+            *error = EditorErrorCode::OperationTooLarge;
         }
         return false;
     }
@@ -223,9 +257,8 @@ bool DocumentModel::applyCommand(const EditCommand& command,
             || expected.length() > m_text.length() - position
             || position < previousEnd
             || m_text.text(position, expected.length()) != expected) {
-            if (errorMessage) {
-                *errorMessage = QStringLiteral(
-                    "The document no longer matches the edit command.");
+            if (error) {
+                *error = EditorErrorCode::DocumentMismatch;
             }
             return false;
         }
@@ -254,10 +287,11 @@ bool DocumentModel::applyCommand(const EditCommand& command,
             position, expected.length(), replacement);
     }
 
-    QString validationError;
-    if (!validateCandidate(candidate, deletionOnly, &validationError)) {
-        if (errorMessage) {
-            *errorMessage = validationError;
+    const EditorErrorCode validation =
+        validateCandidate(candidate, deletionOnly);
+    if (validation != EditorErrorCode::None) {
+        if (error) {
+            *error = validation;
         }
         return false;
     }
@@ -340,9 +374,8 @@ int DocumentModel::clampOffset(int offset) const
     return std::max(0, std::min(offset, m_text.length()));
 }
 
-bool DocumentModel::validateInitialDocument(
-    const LoadedDocument& loaded,
-    QString* errorMessage) const
+EditorErrorCode DocumentModel::validateInitialDocument(
+    const LoadedDocument& loaded) const
 {
     qint64 textLength = 0;
     qint64 lineBreaks = 0;
@@ -351,59 +384,34 @@ bool DocumentModel::validateInitialDocument(
         lineBreaks += chunk.count(QLatin1Char('\n'));
     }
     if (textLength > std::numeric_limits<int>::max()) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "Unable to open file: document position exceeds the internal limit.");
-        }
-        return false;
+        return EditorErrorCode::PositionLimitExceeded;
     }
     if (lineBreaks + 1 > EditorLimits::MaximumLineCount) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "Unable to open file: line count exceeds 5,000,000.");
-        }
-        return false;
+        return EditorErrorCode::LineLimitExceeded;
     }
     if (textLength > EditorLimits::MaximumDocumentQChars) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "Unable to open file: decoded document exceeds 48 Mi QChars.");
-        }
-        return false;
+        return EditorErrorCode::DocumentTooLarge;
     }
-    return true;
+    return EditorErrorCode::None;
 }
 
-bool DocumentModel::validateCandidate(
+EditorErrorCode DocumentModel::validateCandidate(
     const PersistentRope& candidate,
-    bool deletionOnly,
-    QString* errorMessage) const
+    bool deletionOnly) const
 {
     if (deletionOnly) {
-        return true;
+        return EditorErrorCode::None;
     }
     if (candidate.lineCount() > EditorLimits::MaximumLineCount) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "Operation rejected: document cannot exceed 5,000,000 lines.");
-        }
-        return false;
+        return EditorErrorCode::LineLimitExceeded;
     }
     if (candidate.length() > EditorLimits::MaximumDocumentQChars) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "Operation rejected: document cannot exceed 48 Mi QChars.");
-        }
-        return false;
+        return EditorErrorCode::DocumentTooLarge;
     }
     if (candidate.nodeCount() > EditorLimits::MaximumRopeNodeCount) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "Operation rejected: document storage is too fragmented.");
-        }
-        return false;
+        return EditorErrorCode::StorageTooFragmented;
     }
-    return true;
+    return EditorErrorCode::None;
 }
 
 void DocumentModel::advanceContentState()

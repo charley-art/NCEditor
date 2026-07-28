@@ -13,14 +13,21 @@ ApplicationWindow {
     color: "#080d18"
 
     property var activeSession: editorWorkspace.activeSession
-    property int pendingSaveAsCloseIndex: -1
+    property bool saveAsForPendingAction: false
 
     FileDialog {
         id: openDialog
+        property bool additional: false
         title: "Open file"
         selectExisting: true
         selectMultiple: false
-        onAccepted: editorWorkspace.openFile(window.localPath(fileUrl))
+        onAccepted: {
+            var path = window.localPath(fileUrl)
+            if (additional)
+                editorWorkspace.openAdditionalFile(path)
+            else
+                editorWorkspace.openFile(path)
+        }
     }
 
     FileDialog {
@@ -30,21 +37,24 @@ ApplicationWindow {
         selectMultiple: false
         nameFilters: ["NC files (*.nc)", "All files (*)"]
         onAccepted: {
-            if (window.pendingSaveAsCloseIndex >= 0)
-                editorWorkspace.saveSessionAsAndClose(window.pendingSaveAsCloseIndex, window.localPath(fileUrl))
+            if (window.saveAsForPendingAction)
+                editorWorkspace.savePendingSessionActionAs(window.localPath(fileUrl))
             else
                 editorWorkspace.saveActiveSessionAs(window.localPath(fileUrl))
-            window.pendingSaveAsCloseIndex = -1
+            window.saveAsForPendingAction = false
         }
         onRejected: {
-            window.pendingSaveAsCloseIndex = -1
+            if (window.saveAsForPendingAction)
+                editorWorkspace.cancelPendingSessionAction()
+            window.saveAsForPendingAction = false
         }
     }
 
     Controls.Dialog {
-        id: closeDialog
-        property int sessionIndex: -1
+        id: unsavedChangesDialog
         property bool requiresSaveAs: false
+        property string titleName: ""
+        property string actionDescription: ""
         modal: true
         focus: true
         title: "Unsaved changes"
@@ -52,12 +62,12 @@ ApplicationWindow {
         closePolicy: Controls.Popup.NoAutoClose
 
         contentItem: Label {
-            text: "Save changes to " + closeDialog.titleName + " before closing?"
+            text: "Save changes to " + unsavedChangesDialog.titleName
+                  + " before " + unsavedChangesDialog.actionDescription + "?"
             color: "#e7edf7"
             wrapMode: Text.Wrap
             padding: 12
         }
-        property string titleName: ""
 
         footer: RowLayout {
             spacing: 8
@@ -65,29 +75,28 @@ ApplicationWindow {
             Button {
                 text: "Save"
                 onClicked: {
-                    var index = closeDialog.sessionIndex
-                    var needsPath = closeDialog.requiresSaveAs
-                    closeDialog.close()
+                    var needsPath = unsavedChangesDialog.requiresSaveAs
+                    unsavedChangesDialog.close()
                     if (needsPath) {
-                        window.pendingSaveAsCloseIndex = index
+                        window.saveAsForPendingAction = true
                         saveAsDialog.open()
                     } else {
-                        editorWorkspace.saveAndCloseSession(index)
+                        editorWorkspace.savePendingSessionAction()
                     }
                 }
             }
             Button {
                 text: "Discard"
                 onClicked: {
-                    var index = closeDialog.sessionIndex
-                    closeDialog.close()
-                    editorWorkspace.discardAndCloseSession(index)
+                    unsavedChangesDialog.close()
+                    editorWorkspace.discardPendingSessionAction()
                 }
             }
             Button {
                 text: "Cancel"
                 onClicked: {
-                    closeDialog.close()
+                    unsavedChangesDialog.close()
+                    editorWorkspace.cancelPendingSessionAction()
                 }
             }
         }
@@ -97,7 +106,7 @@ ApplicationWindow {
         id: newAction
         property string text: "新建"
         property string iconKey: "new"
-        property bool enabled: !editorWorkspace.loading && editorWorkspace.sessionCount < 4
+        property bool enabled: !editorWorkspace.loading
         property bool checkable: false
         property bool checked: false
         function trigger() { editorWorkspace.createNewDocument() }
@@ -106,10 +115,13 @@ ApplicationWindow {
         id: openAction
         property string text: "打开"
         property string iconKey: "open"
-        property bool enabled: !editorWorkspace.loading && editorWorkspace.sessionCount < 4
+        property bool enabled: !editorWorkspace.loading
         property bool checkable: false
         property bool checked: false
-        function trigger() { openDialog.open() }
+        function trigger() {
+            openDialog.additional = false
+            openDialog.open()
+        }
     }
     QtObject {
         id: openMoreAction
@@ -118,7 +130,10 @@ ApplicationWindow {
         property bool enabled: !editorWorkspace.loading && editorWorkspace.sessionCount < 4
         property bool checkable: false
         property bool checked: false
-        function trigger() { openDialog.open() }
+        function trigger() {
+            openDialog.additional = true
+            openDialog.open()
+        }
     }
     QtObject {
         id: saveAction
@@ -130,8 +145,10 @@ ApplicationWindow {
         function trigger() {
             if (window.activeSession && window.activeSession.filePath.length > 0)
                 editorWorkspace.saveActiveSession()
-            else
+            else {
+                window.saveAsForPendingAction = false
                 saveAsDialog.open()
+            }
         }
     }
     QtObject {
@@ -141,7 +158,10 @@ ApplicationWindow {
         property bool enabled: editorWorkspace.activeIndex >= 0 && !editorWorkspace.loading
         property bool checkable: false
         property bool checked: false
-        function trigger() { saveAsDialog.open() }
+        function trigger() {
+            window.saveAsForPendingAction = false
+            saveAsDialog.open()
+        }
     }
     QtObject {
         id: closeAction
@@ -175,11 +195,11 @@ ApplicationWindow {
 
     Connections {
         target: editorWorkspace
-        function onCloseConfirmationRequested(index, fileName, requiresSaveAs) {
-            closeDialog.sessionIndex = index
-            closeDialog.titleName = fileName
-            closeDialog.requiresSaveAs = requiresSaveAs
-            closeDialog.open()
+        function onPendingSessionActionConfirmationRequested(fileName, requiresSaveAs, actionDescription) {
+            unsavedChangesDialog.titleName = fileName
+            unsavedChangesDialog.requiresSaveAs = requiresSaveAs
+            unsavedChangesDialog.actionDescription = actionDescription
+            unsavedChangesDialog.open()
         }
     }
 

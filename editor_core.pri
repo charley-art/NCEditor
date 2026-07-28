@@ -9,12 +9,12 @@ SOURCES += \
     $$EDITOR_CORE_ROOT/src/session/EditorSession.cpp \
     $$EDITOR_CORE_ROOT/src/qmlitems/EditorViewItem.cpp \
     $$EDITOR_CORE_ROOT/src/io/DocumentIO.cpp \
-    $$EDITOR_CORE_ROOT/src/async/AsyncTaskService.cpp \
     $$EDITOR_CORE_ROOT/src/document/DocumentModel.cpp \
     $$EDITOR_CORE_ROOT/src/document/PersistentRope.cpp \
     $$EDITOR_CORE_ROOT/src/cursor/EditorCursor.cpp \
+    $$EDITOR_CORE_ROOT/src/editing/EditorError.cpp \
     $$EDITOR_CORE_ROOT/src/editing/EditorLimits.cpp \
-    $$EDITOR_CORE_ROOT/src/tasks/WorkspaceTaskGate.cpp \
+    $$EDITOR_CORE_ROOT/src/tasks/WorkspaceTaskManager.cpp \
     $$EDITOR_CORE_ROOT/src/clipboard/EditorClipboard.cpp \
     $$EDITOR_CORE_ROOT/src/commands/EditCommand.cpp \
     $$EDITOR_CORE_ROOT/src/commands/UndoManager.cpp \
@@ -32,14 +32,14 @@ HEADERS += \
     $$EDITOR_CORE_ROOT/src/qmlitems/EditorViewItem.h \
     $$EDITOR_CORE_ROOT/src/io/DocumentIO.h \
     $$EDITOR_CORE_ROOT/src/io/DocumentTransfer.h \
-    $$EDITOR_CORE_ROOT/src/async/AsyncTaskService.h \
     $$EDITOR_CORE_ROOT/src/document/DocumentModel.h \
     $$EDITOR_CORE_ROOT/src/document/PersistentRope.h \
     $$EDITOR_CORE_ROOT/src/document/TextDocumentReader.h \
     $$EDITOR_CORE_ROOT/src/cursor/EditorCursor.h \
+    $$EDITOR_CORE_ROOT/src/editing/EditorError.h \
     $$EDITOR_CORE_ROOT/src/editing/EditTypes.h \
     $$EDITOR_CORE_ROOT/src/editing/EditorLimits.h \
-    $$EDITOR_CORE_ROOT/src/tasks/WorkspaceTaskGate.h \
+    $$EDITOR_CORE_ROOT/src/tasks/WorkspaceTaskManager.h \
     $$EDITOR_CORE_ROOT/src/clipboard/EditorClipboard.h \
     $$EDITOR_CORE_ROOT/src/commands/EditCommand.h \
     $$EDITOR_CORE_ROOT/src/commands/UndoManager.h \

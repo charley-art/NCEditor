@@ -69,17 +69,15 @@ void EditorViewItem::setSession(QObject* sessionObject)
     m_session = session;
 
     if (m_session) {
-        connect(m_session, &EditorSession::repaintRequested,
+        connect(m_session, &EditorSession::frameInvalidated,
                 this, &EditorViewItem::scheduleFrameRefresh);
-        connect(m_session, &EditorSession::cursorChanged, this, [this]() {
-            scheduleFrameRefresh();
-            QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
-        });
-        connect(m_session, &EditorSession::selectionChanged,
-                this, &EditorViewItem::scheduleFrameRefresh);
-        connect(m_session, &EditorSession::scrollChanged, this, [this]() {
-            scheduleFrameRefresh();
-            QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
+        connect(m_session, &EditorSession::inputMethodStateChanged,
+                this, []() {
+            QGuiApplication::inputMethod()->update(
+                Qt::ImCursorRectangle
+                | Qt::ImSurroundingText
+                | Qt::ImCursorPosition
+                | Qt::ImAnchorPosition);
         });
         connect(m_session, &QObject::destroyed, this, [this]() {
             m_session = nullptr;

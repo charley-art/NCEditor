@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <functional>
+#include <memory>
 
 class EditCommand;
 enum class EditDirection;
@@ -19,8 +20,15 @@ class DocumentModel : public QObject, public TextDocumentReader {
 
 public:
     explicit DocumentModel(QObject* parent = nullptr);
+    ~DocumentModel() override;
 
-    bool initialize(LoadedDocument loaded, QString* errorMessage = nullptr);
+    EditorErrorCode initialize(LoadedDocument loaded);
+    EditResult execute(EditCommand command);
+    EditResult undo();
+    EditResult redo();
+    bool canUndo() const;
+    bool canRedo() const;
+    void clearHistory();
 
     int length() const override;
     int lineCount() const override;
@@ -68,13 +76,13 @@ private:
                       EditDirection direction,
                       int targetContentStateId,
                       DocumentChange* change,
-                      QString* errorMessage);
+                      EditorErrorCode* error);
     int clampOffset(int offset) const;
-    bool validateInitialDocument(const LoadedDocument& loaded,
-                                 QString* errorMessage) const;
-    bool validateCandidate(const PersistentRope& candidate,
-                           bool deletionOnly,
-                           QString* errorMessage) const;
+    EditorErrorCode validateInitialDocument(
+        const LoadedDocument& loaded) const;
+    EditorErrorCode validateCandidate(
+        const PersistentRope& candidate,
+        bool deletionOnly) const;
     void advanceContentState();
 
 private:
@@ -88,4 +96,5 @@ private:
     int m_contentStateId = 0;
     int m_savedContentStateId = 0;
     int m_nextContentStateId = 1;
+    std::unique_ptr<UndoManager> m_undoManager;
 };

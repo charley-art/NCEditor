@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QString>
+#include "editing/EditorError.h"
 
 #include <algorithm>
 
@@ -42,6 +42,6 @@ struct DocumentChange {
 struct EditResult {
     DocumentChange change;
     SelectionRange selection;
-    QString errorMessage;
+    EditorErrorCode error = EditorErrorCode::None;
     bool applied = false;
 };

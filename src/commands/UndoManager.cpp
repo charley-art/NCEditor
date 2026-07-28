@@ -13,7 +13,7 @@ EditResult UndoManager::apply(EditCommand& command,
                                direction,
                                targetContentStateId,
                                &result.change,
-                               &result.errorMessage)) {
+                               &result.error)) {
         return result;
     }
     result.selection = command.selection(direction);

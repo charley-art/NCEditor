@@ -1,9 +1,7 @@
 #include "session/EditorSession.h"
 
-#include "async/AsyncTaskService.h"
 #include "clipboard/EditorClipboard.h"
 #include "commands/EditCommand.h"
-#include "commands/UndoManager.h"
 #include "cursor/EditorCursor.h"
 #include "decorations/TextDecorationStore.h"
 #include "document/DocumentModel.h"
@@ -13,7 +11,7 @@
 #include "rendering/RenderFrame.h"
 #include "search/SearchEngine.h"
 #include "search/SearchState.h"
-#include "tasks/WorkspaceTaskGate.h"
+#include "tasks/WorkspaceTaskManager.h"
 
 #include <QThread>
 
@@ -22,42 +20,29 @@
 #include <limits>
 #include <utility>
 
-EditorSession::EditorSession(AsyncTaskService& async,
-                             WorkspaceTaskGate& taskGate,
+EditorSession::EditorSession(WorkspaceTaskManager& taskManager,
                              EditorClipboard& clipboard,
                              QObject* parent)
-    : EditorSession(&async, &taskGate, &clipboard, parent)
+    : EditorSession(&taskManager, parent, &clipboard)
 {
 }
 
-#ifdef QT_TESTLIB_LIB
-EditorSession::EditorSession(AsyncTaskService* async,
+EditorSession::EditorSession(WorkspaceTaskManager* taskManager,
                              QObject* parent,
-                             WorkspaceTaskGate* taskGate,
                              EditorClipboard* clipboard)
-    : EditorSession(async, taskGate, clipboard, parent)
-{
-}
-#endif
-
-EditorSession::EditorSession(AsyncTaskService* async,
-                             WorkspaceTaskGate* taskGate,
-                             EditorClipboard* clipboard,
-                             QObject* parent)
     : QObject(parent)
     , m_document(new DocumentModel)
     , m_cursor(new EditorCursor(*m_document))
     , m_viewConfig(new EditorViewConfig)
     , m_viewLayout(new EditorViewLayout(
           *m_document, m_viewConfig->layout))
-    , m_undoManager(new UndoManager)
     , m_parserService(new ParserService)
     , m_decorationStore(new TextDecorationStore)
     , m_searchState(new SearchState)
-    , m_async(async)
-    , m_taskGate(taskGate)
+    , m_taskManager(taskManager)
     , m_clipboard(clipboard)
 {
+    qRegisterMetaType<EditorErrorCode>("EditorErrorCode");
     connect(m_document.get(), &DocumentModel::dirtyChanged,
             this, &EditorSession::dirtyChanged);
 
@@ -67,7 +52,8 @@ EditorSession::EditorSession(AsyncTaskService* async,
             this, &EditorSession::selectionChanged);
     connect(m_cursor.get(), &EditorCursor::changed, this, [this]() {
         ensureCursorVisible();
-        emit repaintRequested();
+        emit frameInvalidated();
+        emit inputMethodStateChanged();
     });
     m_searchRefreshTimer.setSingleShot(true);
     m_searchRefreshTimer.setInterval(180);
@@ -100,9 +86,10 @@ void EditorSession::shutdown()
 
 bool EditorSession::initialize(LoadedDocument loaded)
 {
-    QString errorMessage;
-    if (!m_document->initialize(std::move(loaded), &errorMessage)) {
-        emit errorOccurred(errorMessage);
+    const EditorErrorCode error =
+        m_document->initialize(std::move(loaded));
+    if (error != EditorErrorCode::None) {
+        emit errorOccurred(error);
         return false;
     }
     m_cursor->setPosition(0);
@@ -110,7 +97,7 @@ bool EditorSession::initialize(LoadedDocument loaded)
     m_preeditCursor = 0;
     m_viewLayout->reset();
     emit scrollChanged();
-    emit repaintRequested();
+    emit frameInvalidated();
     return true;
 }
 
@@ -151,8 +138,8 @@ EditorViewLayout* EditorSession::viewLayoutForTests()
 {
     return m_viewLayout.get();
 }
-bool EditorSession::canUndo() const { return m_undoManager->canUndo(); }
-bool EditorSession::canRedo() const { return m_undoManager->canRedo(); }
+bool EditorSession::canUndo() const { return m_document->canUndo(); }
+bool EditorSession::canRedo() const { return m_document->canRedo(); }
 #endif
 
 RenderFrame EditorSession::buildRenderFrame(
@@ -165,9 +152,7 @@ RenderFrame EditorSession::buildRenderFrame(
             QMetaObject::invokeMethod(
                 this,
                 [this]() {
-                    emit errorOccurred(QStringLiteral(
-                        "Render frame request was rejected because it "
-                        "arrived on the wrong thread."));
+                    emit errorOccurred(EditorErrorCode::WrongThread);
                 },
                 Qt::QueuedConnection);
         }
@@ -187,13 +172,15 @@ RenderFrame EditorSession::buildRenderFrame(
     EditorViewState state;
     state.cursorOffset = m_cursor->position();
     state.selection = m_cursor->selection();
+    // Syntax highlighting is intentionally disabled until NC parsing
+    // becomes an active product requirement.
+    // state.decorations =
+    //     m_decorationStore->decorationsInRange(
+    //         DecorationSource::Syntax,
+    //         layout.visibleStartOffset,
+    //         layout.visibleEndOffset,
+    //         layout.documentRevision);
     state.decorations =
-        m_decorationStore->decorationsInRange(
-            DecorationSource::Syntax,
-            layout.visibleStartOffset,
-            layout.visibleEndOffset,
-            layout.documentRevision);
-    state.decorations +=
         m_decorationStore->decorationsInRange(
             DecorationSource::Search,
             layout.visibleStartOffset,
@@ -248,21 +235,24 @@ void EditorSession::prepareVisibleHighlights()
 void EditorSession::prepareVisibleHighlights(
     const EditorLayoutSnapshot& layout)
 {
-    QVector<TextDecoration> syntaxDecorations;
-    for (const PreparedLine& line : layout.lines) {
-        if (line.visibleText.isEmpty()) {
-            continue;
-        }
-        const int textOffset =
-            line.lineStartOffset + line.firstColumn;
-        syntaxDecorations += m_parserService->parseVisibleText(
-            textOffset,
-            line.visibleText);
-    }
-    m_decorationStore->replace(
-        DecorationSource::Syntax,
-        layout.documentRevision,
-        syntaxDecorations);
+    // Syntax parsing remains compiled but is intentionally disconnected
+    // from the active rendering path for now.
+    // QVector<TextDecoration> syntaxDecorations;
+    // for (const PreparedLine& line : layout.lines) {
+    //     if (line.visibleText.isEmpty()) {
+    //         continue;
+    //     }
+    //     const int textOffset =
+    //         line.lineStartOffset + line.firstColumn;
+    //     syntaxDecorations += m_parserService->parseVisibleText(
+    //         textOffset,
+    //         line.visibleText);
+    // }
+    // m_decorationStore->replace(
+    //     DecorationSource::Syntax,
+    //     layout.documentRevision,
+    //     syntaxDecorations);
+    m_decorationStore->clear(DecorationSource::Syntax);
     prepareVisibleSearchDecorations(layout);
 }
 
@@ -277,8 +267,7 @@ void EditorSession::insertText(const QString& text)
     const int removedLength = selection.end() - selection.start();
     if (!EditorLimits::interactiveOperationFits(
             removedLength, normalized.length())) {
-        emit errorOccurred(QStringLiteral(
-            "Operation exceeds the 524,288 character limit."));
+        emit errorOccurred(EditorErrorCode::OperationTooLarge);
         return;
     }
 
@@ -323,8 +312,7 @@ void EditorSession::deleteBackward()
     after.anchor = offset;
     after.head = offset;
     if (!EditorLimits::interactiveOperationFits(removedLength, 0)) {
-        emit errorOccurred(QStringLiteral(
-            "Operation exceeds the 524,288 character limit."));
+        emit errorOccurred(EditorErrorCode::OperationTooLarge);
         return;
     }
     applyCommand(EditCommand::replace(
@@ -358,8 +346,7 @@ void EditorSession::deleteForward()
     after.anchor = offset;
     after.head = offset;
     if (!EditorLimits::interactiveOperationFits(removedLength, 0)) {
-        emit errorOccurred(QStringLiteral(
-            "Operation exceeds the 524,288 character limit."));
+        emit errorOccurred(EditorErrorCode::OperationTooLarge);
         return;
     }
     applyCommand(EditCommand::replace(
@@ -382,8 +369,7 @@ void EditorSession::replaceRange(int offset, int length, const QString& text)
     const QString normalized = normalizeLineEndings(text);
     if (!EditorLimits::interactiveOperationFits(
             length, normalized.length())) {
-        emit errorOccurred(QStringLiteral(
-            "Operation exceeds the 524,288 character limit."));
+        emit errorOccurred(EditorErrorCode::OperationTooLarge);
         return;
     }
     const SelectionRange before = m_cursor->snapshot().selection;
@@ -427,8 +413,7 @@ void EditorSession::replaceRanges(const QVector<QPair<int, int>>& ranges,
         static_cast<qint64>(normalized.length()) * clampedRanges.size();
     if (!EditorLimits::interactiveOperationFits(
             removedQChars, insertedQChars)) {
-        emit errorOccurred(QStringLiteral(
-            "Operation exceeds the 524,288 character limit."));
+        emit errorOccurred(EditorErrorCode::OperationTooLarge);
         return;
     }
     const SelectionRange before = m_cursor->snapshot().selection;
@@ -531,7 +516,8 @@ void EditorSession::setPreeditText(const QString& text, int cursorPosition)
     }
     m_preeditText = text;
     m_preeditCursor = std::max(0, std::min(cursorPosition, text.length()));
-    emit repaintRequested();
+    emit frameInvalidated();
+    emit inputMethodStateChanged();
 }
 
 void EditorSession::commitInputMethodText(const QString& text,
@@ -734,8 +720,7 @@ void EditorSession::paste()
     if (!EditorLimits::interactiveOperationFits(
             m_cursor->selectionEnd() - m_cursor->selectionStart(),
             text.length())) {
-        emit errorOccurred(
-            QStringLiteral("Operation exceeds the 524,288 character limit."));
+        emit errorOccurred(EditorErrorCode::OperationTooLarge);
         return;
     }
     insertText(text);
@@ -750,14 +735,14 @@ void EditorSession::deleteSelection()
 
 void EditorSession::undo()
 {
-    if (m_enabled && m_undoManager->canUndo()) {
+    if (m_enabled && m_document->canUndo()) {
         applyHistory(EditDirection::Undo);
     }
 }
 
 void EditorSession::redo()
 {
-    if (m_enabled && m_undoManager->canRedo()) {
+    if (m_enabled && m_document->canRedo()) {
         applyHistory(EditDirection::Redo);
     }
 }
@@ -784,12 +769,9 @@ void EditorSession::endSearch()
     ++m_nextSearchRequestId;
     m_searchState->clearSearch();
     invalidateVisibleSearchDecorations();
-    if (!m_searchTaskRunning) {
-        m_searchTaskToken.reset();
-    }
     emit loadingChanged();
     emit searchChanged();
-    emit repaintRequested();
+    emit frameInvalidated();
 }
 
 void EditorSession::findNext()
@@ -803,7 +785,7 @@ void EditorSession::findNext()
     if (m_searchState->nextInWindow(true)) {
         selectSearchMatch();
         emit searchChanged();
-        emit repaintRequested();
+        emit frameInvalidated();
         return;
     }
     if (m_searchState->totalMatchCount() > 0) {
@@ -822,7 +804,7 @@ void EditorSession::findPrevious()
     if (m_searchState->previousInWindow(true)) {
         selectSearchMatch();
         emit searchChanged();
-        emit repaintRequested();
+        emit frameInvalidated();
         return;
     }
     if (m_searchState->totalMatchCount() > 0) {
@@ -850,7 +832,7 @@ void EditorSession::replaceCurrent(const QString& query,
         m_searchState->invalidateResults(m_document->revision());
         invalidateVisibleSearchDecorations();
         emit searchChanged();
-        emit repaintRequested();
+        emit frameInvalidated();
         return;
     }
     const int nextSearchOffset = match.offset + replacement.length();
@@ -876,10 +858,9 @@ void EditorSession::replaceAll(const QString& query,
         return;
     }
     if (!replaceAllAllowed()) {
-        emit errorOccurred(QStringLiteral(
-            "Replace all requires a complete, current search result."));
+        emit errorOccurred(EditorErrorCode::ReplaceAllUnavailable);
         emit searchChanged();
-        emit repaintRequested();
+        emit frameInvalidated();
         return;
     }
     QVector<QPair<int, int>> ranges;
@@ -898,38 +879,30 @@ void EditorSession::applyCommand(EditCommand command)
     }
     if (command.operationQChars()
         > EditorLimits::MaximumInteractiveQChars) {
-        emit errorOccurred(
-            QStringLiteral("Operation exceeds the 524,288 character limit."));
+        emit errorOccurred(EditorErrorCode::OperationTooLarge);
         return;
     }
-    EditResult result = m_undoManager->execute(
-        std::move(command), *m_document);
+    EditResult result =
+        m_document->execute(std::move(command));
     finishEdit(result);
 }
 
 void EditorSession::applyHistory(EditDirection direction)
 {
-    const bool redo = direction == EditDirection::Redo;
-    const qint64 operationQChars = redo
-        ? m_undoManager->nextRedoOperationQChars()
-        : m_undoManager->nextUndoOperationQChars();
-    if (!m_enabled
-        || operationQChars > EditorLimits::MaximumInteractiveQChars) {
-        if (m_enabled) {
-            emit errorOccurred(QStringLiteral(
-                "History operation exceeds the 524,288 character limit."));
-        }
+    if (!m_enabled) {
         return;
     }
-    EditResult result = redo ? m_undoManager->redo(*m_document)
-                             : m_undoManager->undo(*m_document);
+    EditResult result =
+        direction == EditDirection::Redo
+        ? m_document->redo()
+        : m_document->undo();
     finishEdit(result);
 }
 
 void EditorSession::finishEdit(const EditResult& result)
 {
-    if (!result.errorMessage.isEmpty()) {
-        emit errorOccurred(result.errorMessage);
+    if (result.error != EditorErrorCode::None) {
+        emit errorOccurred(result.error);
     }
     if (!result.applied) {
         return;
@@ -951,7 +924,7 @@ void EditorSession::finishEdit(const EditResult& result)
     emit loadingChanged();
     emit searchChanged();
     emit scrollChanged();
-    emit repaintRequested();
+    emit frameInvalidated();
 }
 
 bool EditorSession::copySelectionToEditorClipboard()
@@ -961,8 +934,7 @@ bool EditorSession::copySelectionToEditorClipboard()
     }
     const qint64 characters = m_cursor->selectionEnd() - m_cursor->selectionStart();
     if (characters > EditorLimits::MaximumClipboardQChars) {
-        emit errorOccurred(
-            QStringLiteral("Copy exceeds the 524,288 character limit."));
+        emit errorOccurred(EditorErrorCode::OperationTooLarge);
         return false;
     }
     if (m_clipboard->setText(m_document->text(
@@ -970,7 +942,7 @@ bool EditorSession::copySelectionToEditorClipboard()
             static_cast<int>(characters)))) {
         return true;
     }
-    emit errorOccurred(QStringLiteral("Unable to copy the selected text."));
+    emit errorOccurred(EditorErrorCode::ClipboardWriteFailed);
     return false;
 }
 
@@ -984,7 +956,8 @@ void EditorSession::ensureCursorVisible()
 void EditorSession::notifyViewportChanged()
 {
     emit scrollChanged();
-    emit repaintRequested();
+    emit frameInvalidated();
+    emit inputMethodStateChanged();
 }
 
 QString EditorSession::normalizeLineEndings(const QString& text)
@@ -1014,7 +987,7 @@ void EditorSession::startSearch(const QString& query,
         cancelSearchTask();
         emit loadingChanged();
         emit searchChanged();
-        emit repaintRequested();
+        emit frameInvalidated();
         return;
     }
 
@@ -1030,7 +1003,7 @@ void EditorSession::startSearch(const QString& query,
         m_pendingSearch.valid = true;
         emit loadingChanged();
         emit searchChanged();
-        emit repaintRequested();
+        emit frameInvalidated();
         return;
     }
 
@@ -1098,18 +1071,6 @@ void EditorSession::launchSearch(const QString& query,
         return;
     }
 
-    if (!m_searchTaskToken && m_taskGate) {
-        HeavyTaskToken token = m_taskGate->tryAcquire(this, HeavyTaskType::Search);
-        if (!token.isValid()) {
-            m_searchState->invalidateResults(m_document->revision());
-            emit errorOccurred(QStringLiteral("Another time-consuming task is running."));
-            emit loadingChanged();
-            emit searchChanged();
-            return;
-        }
-        m_searchTaskToken = std::make_shared<HeavyTaskToken>(std::move(token));
-    }
-
     SearchRequest request;
     request.snapshot = m_document->createSearchSnapshot();
     request.query = query;
@@ -1123,53 +1084,46 @@ void EditorSession::launchSearch(const QString& query,
     m_runningSearchSourceOrdinal =
         m_searchState->currentOrdinal();
     m_runningSearchSelectMatch = selectMatch;
-    m_searchCancelFlag = std::make_shared<std::atomic_bool>(false);
-    const auto cancelFlag = m_searchCancelFlag;
-    const auto taskRetention = m_searchTaskToken;
-    if (!m_async) {
+    if (!m_taskManager) {
         SearchResult result;
         if (operation == SearchOperation::Collect) {
-            result = SearchEngine::findAll(request, cancelFlag);
+            result = SearchEngine::findAll(request);
         } else {
             const SearchDirection direction =
                 operation == SearchOperation::WindowForward
                     ? SearchDirection::Forward
                     : SearchDirection::Backward;
             result = SearchEngine::findWindow(
-                request, direction, anchorOffset, true, cancelFlag);
+                request, direction, anchorOffset, true);
         }
         handleSearchResult(result);
         return;
     }
-    m_searchTaskId = m_async->submit<SearchResult>(
-        QStringLiteral("search"),
-        [request, operation, anchorOffset, cancelFlag, taskRetention]() {
-            Q_UNUSED(taskRetention);
+    m_searchTaskId = m_taskManager->submit<SearchResult>(
+        WorkspaceTaskType::Search,
+        this,
+        [request, operation, anchorOffset](TaskContext& context) {
             if (operation == SearchOperation::Collect) {
-                return SearchEngine::findAll(request, cancelFlag);
+                return SearchEngine::findAll(request, &context);
             }
             const SearchDirection direction =
                 operation == SearchOperation::WindowForward
                     ? SearchDirection::Forward
                     : SearchDirection::Backward;
             return SearchEngine::findWindow(
-                request, direction, anchorOffset, true, cancelFlag);
+                request, direction, anchorOffset, true, &context);
         },
-        this,
-        [this, taskRetention](const SearchResult& result) {
-            Q_UNUSED(taskRetention);
+        [this](const SearchResult& result) {
             handleSearchResult(result);
         });
     if (m_searchTaskId < 0) {
         m_searchTaskRunning = false;
-        m_searchCancelFlag.reset();
-        m_searchTaskToken.reset();
         m_searchState->invalidateResults(m_document->revision());
-        emit errorOccurred(QStringLiteral("无法开始搜索：后台任务服务已停止。"));
+        emit errorOccurred(EditorErrorCode::TaskBusy);
     }
     emit loadingChanged();
     emit searchChanged();
-    emit repaintRequested();
+    emit frameInvalidated();
 }
 
 void EditorSession::handleSearchResult(const SearchResult& result)
@@ -1179,7 +1133,6 @@ void EditorSession::handleSearchResult(const SearchResult& result)
     const bool selectMatch = m_runningSearchSelectMatch;
     m_searchTaskRunning = false;
     m_searchTaskId = -1;
-    m_searchCancelFlag.reset();
     if (m_pendingSearch.valid) {
         const PendingSearch pending = m_pendingSearch;
         m_pendingSearch.valid = false;
@@ -1226,19 +1179,15 @@ void EditorSession::handleSearchResult(const SearchResult& result)
         selectSearchMatch();
     }
     invalidateVisibleSearchDecorations();
-    if (m_searchTaskToken) {
-        m_searchTaskToken->release();
-    }
-    m_searchTaskToken.reset();
     emit loadingChanged();
     emit searchChanged();
-    emit repaintRequested();
+    emit frameInvalidated();
 }
 
 void EditorSession::cancelSearchTask()
 {
-    if (m_searchCancelFlag) {
-        m_searchCancelFlag->store(true, std::memory_order_relaxed);
+    if (m_taskManager && m_searchTaskId >= 0) {
+        m_taskManager->cancel(m_searchTaskId);
     }
 }
 

@@ -1,20 +1,15 @@
 #include "io/DocumentIO.h"
 #include "editing/EditorLimits.h"
-
-#include "async/AsyncTaskService.h"
+#include "tasks/WorkspaceTaskManager.h"
 
 #include <QFile>
 #include <QFileInfo>
-#include <QCoreApplication>
 #include <QSaveFile>
 #include <QTextCodec>
-#include <QPointer>
-#include <QMetaObject>
+#include <QDebug>
 
 #include <algorithm>
 #include <limits>
-#include <atomic>
-#include <functional>
 #include <memory>
 #include <utility>
 
@@ -208,19 +203,21 @@ void restoreLineEndings(QString& text, const QString& lineEnding)
 bool writeText(QIODevice& file,
                const QString& text,
                const QString& lineEnding,
-               QString& errorMessage,
+               EditorErrorCode& error,
                QTextEncoder& encoder,
-               const std::shared_ptr<std::atomic_bool>& cancelFlag = {})
+               TaskContext* context)
 {
     for (int offset = 0; offset < text.length(); offset += MaxSaveEncodeChars) {
-        if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
+        if (context && context->isCanceled()) {
             return false;
         }
         QString segment = text.mid(offset, std::min(MaxSaveEncodeChars, text.length() - offset));
         restoreLineEndings(segment, lineEnding);
         const QByteArray bytes = encoder.fromUnicode(segment.constData(), segment.length());
         if (file.write(bytes) != bytes.size()) {
-            errorMessage = file.errorString();
+            qWarning() << "Unable to write document data:"
+                       << file.errorString();
+            error = EditorErrorCode::FileWriteFailed;
             return false;
         }
     }
@@ -244,21 +241,22 @@ void flushLoadedTextChunks(LoadedDocument& document,
     text.reserve(MaxLoadedTextChunkChars);
 }
 
-using ProgressCallback = std::function<void(qreal)>;
-LoadResult loadFile(const QString& filePath,
-                    const std::shared_ptr<std::atomic_bool>& cancelFlag = {},
-                    const ProgressCallback& progress = {})
+LoadResult loadFileImpl(
+    const QString& filePath,
+    TaskContext* context)
 {
     LoadResult result;
     result.document.filePath = filePath;
 
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
-        result.errorMessage = file.errorString();
+        qWarning() << "Unable to open document for reading:"
+                   << filePath << file.errorString();
+        result.error = EditorErrorCode::FileOpenFailed;
         return result;
     }
     if (file.size() > EditorLimits::MaximumRawFileBytes) {
-        result.errorMessage = QStringLiteral("Unable to open file: raw file size exceeds 100 MiB.");
+        result.error = EditorErrorCode::RawFileTooLarge;
         return result;
     }
     const qint64 totalBytes = std::max<qint64>(1, file.size());
@@ -266,18 +264,20 @@ LoadResult loadFile(const QString& filePath,
     result.document.chunks.reserve(static_cast<int>(std::min<qint64>(
         estimatedChunkCount, std::numeric_limits<int>::max())));
     qint64 consumedBytes = 0;
-    if (progress) {
-        progress(0.0);
+    if (context) {
+        context->reportProgress(0.0);
     }
 
     const QByteArray probe = file.peek(EncodingProbeBytes);
     const EncodingChoice encoding = detectEncoding(probe);
     if (!encoding.codec) {
-        result.errorMessage = QStringLiteral("No suitable text codec is available.");
+        result.error = EditorErrorCode::EncodingUnavailable;
         return result;
     }
     if (encoding.inputBomLength > 0 && !file.seek(encoding.inputBomLength)) {
-        result.errorMessage = file.errorString();
+        qWarning() << "Unable to seek past document BOM:"
+                   << filePath << file.errorString();
+        result.error = EditorErrorCode::FileReadFailed;
         return result;
     }
     consumedBytes = encoding.inputBomLength;
@@ -288,14 +288,16 @@ LoadResult loadFile(const QString& filePath,
     qint64 decodedLength = 0;
 
     while (!file.atEnd()) {
-        if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
+        if (context && context->isCanceled()) {
             result.canceled = true;
             delete decoder;
             return result;
         }
         const QByteArray bytes = file.read(MaxLoadReadBytes);
         if (bytes.isEmpty() && file.error() != QFile::NoError) {
-            result.errorMessage = file.errorString();
+            qWarning() << "Unable to read document:"
+                       << filePath << file.errorString();
+            result.error = EditorErrorCode::FileReadFailed;
             delete decoder;
             return result;
         }
@@ -304,25 +306,26 @@ LoadResult loadFile(const QString& filePath,
         flushLoadedTextChunks(
             result.document, currentChunk, decodedLength, false);
         if (normalizer.lineCount() > EditorLimits::MaximumLineCount) {
-            result.errorMessage = QStringLiteral("Unable to open file: line count exceeds 5,000,000.");
+            result.error = EditorErrorCode::LineLimitExceeded;
             delete decoder;
             return result;
         }
         const qint64 documentQChars =
             decodedLength + currentChunk.length();
         if (documentQChars > EditorLimits::MaximumDocumentQChars) {
-            result.errorMessage = QStringLiteral(
-                "Unable to open file: decoded document exceeds 48 Mi QChars.");
+            result.error = EditorErrorCode::DocumentTooLarge;
             delete decoder;
             return result;
         }
         consumedBytes += bytes.size();
-        if (progress) {
-            progress(std::min<qreal>(1.0, static_cast<qreal>(consumedBytes) / totalBytes));
+        if (context) {
+            context->reportProgress(std::min<qreal>(
+                1.0,
+                static_cast<qreal>(consumedBytes) / totalBytes));
         }
     }
 
-    if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
+    if (context && context->isCanceled()) {
         result.canceled = true;
         delete decoder;
         return result;
@@ -335,27 +338,26 @@ LoadResult loadFile(const QString& filePath,
     delete decoder;
 
     if (normalizer.lineCount() > EditorLimits::MaximumLineCount) {
-        result.errorMessage = QStringLiteral("Unable to open file: line count exceeds 5,000,000.");
+        result.error = EditorErrorCode::LineLimitExceeded;
         return result;
     }
     if (decodedLength > EditorLimits::MaximumDocumentQChars) {
-        result.errorMessage = QStringLiteral(
-            "Unable to open file: decoded document exceeds 48 Mi QChars.");
+        result.error = EditorErrorCode::DocumentTooLarge;
         return result;
     }
 
     result.document.encoding = encoding.name;
     result.document.lineEnding = normalizer.detectedLineEnding();
     result.success = true;
-    if (progress) {
-        progress(1.0);
+    if (context) {
+        context->reportProgress(1.0);
     }
     return result;
 }
 
-SaveResult saveFile(const TextSnapshot& snapshot,
-                    const ProgressCallback& progress = {},
-                    const std::shared_ptr<std::atomic_bool>& cancelFlag = {})
+SaveResult saveFileImpl(
+    const TextSnapshot& snapshot,
+    TaskContext* context)
 {
     SaveResult result;
     result.filePath = snapshot.filePath;
@@ -363,37 +365,41 @@ SaveResult saveFile(const TextSnapshot& snapshot,
     result.savedContentStateId = snapshot.contentStateId;
 
     if (snapshot.filePath.isEmpty()) {
-        result.errorMessage = QStringLiteral("No file path to save.");
+        result.error = EditorErrorCode::InvalidFilePath;
         return result;
     }
 
     QSaveFile file(snapshot.filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        result.errorMessage = file.errorString();
+        qWarning() << "Unable to open document for writing:"
+                   << snapshot.filePath << file.errorString();
+        result.error = EditorErrorCode::FileOpenFailed;
         return result;
     }
 
     const EncodingChoice encoding = encodingForSave(snapshot.encoding);
     if (!encoding.codec) {
-        result.errorMessage = QStringLiteral("The document encoding is not available.");
+        result.error = EditorErrorCode::EncodingUnavailable;
         return result;
     }
     std::unique_ptr<QTextEncoder> encoder(encoding.codec->makeEncoder(QTextCodec::IgnoreHeader));
     if (!encoding.outputBom.isEmpty()
         && file.write(encoding.outputBom) != encoding.outputBom.size()) {
-        result.errorMessage = file.errorString();
+        qWarning() << "Unable to write document BOM:"
+                   << snapshot.filePath << file.errorString();
+        result.error = EditorErrorCode::FileWriteFailed;
         return result;
     }
 
     qint64 totalChars = snapshot.content.length();
     totalChars = std::max<qint64>(1, totalChars);
     qint64 processedChars = 0;
-    if (progress) {
-        progress(0.0);
+    if (context) {
+        context->reportProgress(0.0);
     }
 
     auto canceled = [&]() {
-        if (!cancelFlag || !cancelFlag->load(std::memory_order_relaxed)) {
+        if (!context || !context->isCanceled()) {
             return false;
         }
         file.cancelWriting();
@@ -412,13 +418,13 @@ SaveResult saveFile(const TextSnapshot& snapshot,
                 return;
             }
             if (!writeText(file, text, snapshot.lineEnding,
-                           result.errorMessage, *encoder, cancelFlag)) {
+                           result.error, *encoder, context)) {
                 writeFailed = true;
                 return;
             }
             processedChars += text.length();
-            if (progress) {
-                progress(std::min<qreal>(
+            if (context) {
+                context->reportProgress(std::min<qreal>(
                     1.0, static_cast<qreal>(processedChars) / totalChars));
             }
         });
@@ -432,141 +438,41 @@ SaveResult saveFile(const TextSnapshot& snapshot,
     }
 
     if (!file.commit()) {
-        result.errorMessage = file.errorString();
+        qWarning() << "Unable to commit saved document:"
+                   << snapshot.filePath << file.errorString();
+        result.error = EditorErrorCode::FileWriteFailed;
         return result;
     }
 
     result.success = true;
-    if (progress) {
-        progress(1.0);
+    if (context) {
+        context->reportProgress(1.0);
     }
     return result;
 }
 
 }
 
-DocumentIO::DocumentIO(AsyncTaskService* async, QObject* parent)
-    : QObject(parent)
-    , m_async(async)
+LoadResult DocumentIO::loadFile(
+    const QString& filePath,
+    TaskContext* context)
 {
+    return loadFileImpl(filePath, context);
 }
 
-DocumentIO::~DocumentIO()
+SaveResult DocumentIO::saveFile(
+    const TextSnapshot& snapshot,
+    TaskContext* context)
 {
-    cancelAllLoads();
-    cancelAllSaves();
-}
-
-void DocumentIO::loadFileAsync(int operationId,
-                               const QString& filePath)
-{
-    if (!m_async) {
-        const LoadResult result = loadFileSync(filePath);
-        emit loadOperationFinished(operationId, result);
-        return;
-    }
-
-    const auto cancelFlag = std::make_shared<std::atomic_bool>(false);
-    m_loadCancelFlags.insert(operationId, cancelFlag);
-    const auto guard = std::make_shared<QPointer<DocumentIO>>(this);
-    const auto lastProgressPercent = std::make_shared<std::atomic_int>(-1);
-    const ProgressCallback progress = [guard, operationId, lastProgressPercent](qreal value) {
-        const int percent = std::max(0, std::min(100, static_cast<int>(value * 100.0)));
-        if (lastProgressPercent->exchange(percent, std::memory_order_relaxed) == percent) {
-            return;
-        }
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [guard, operationId, value]() {
-            if (*guard) {
-                emit (*guard)->loadOperationProgress(operationId, value);
-            }
-        }, Qt::QueuedConnection);
-    };
-    m_async->submit<LoadResult>(
-        QStringLiteral("load"),
-        [filePath, cancelFlag, progress]() {
-            return loadFile(filePath, cancelFlag, progress);
-        },
-        this,
-        [this, operationId, cancelFlag](const LoadResult& result) {
-            if (m_loadCancelFlags.value(operationId) == cancelFlag) {
-                m_loadCancelFlags.remove(operationId);
-            }
-            emit loadOperationFinished(operationId, result);
-        });
-}
-
-void DocumentIO::saveFileAsync(int operationId, const TextSnapshot& snapshot)
-{
-    if (!m_async) {
-        const SaveResult result = saveFileSync(snapshot);
-        emit saveOperationFinished(operationId, result);
-        return;
-    }
-
-    const QString filePath = snapshot.filePath;
-    const auto cancelFlag = std::make_shared<std::atomic_bool>(false);
-    m_saveCancelFlags.insert(operationId, cancelFlag);
-    const auto guard = std::make_shared<QPointer<DocumentIO>>(this);
-    const auto lastProgressPercent = std::make_shared<std::atomic_int>(-1);
-    const ProgressCallback progress = [guard, operationId, lastProgressPercent](qreal value) {
-        const int percent = std::max(0, std::min(100, static_cast<int>(value * 100.0)));
-        if (lastProgressPercent->exchange(percent, std::memory_order_relaxed) == percent) {
-            return;
-        }
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [guard, operationId, value]() {
-            if (*guard) {
-                emit (*guard)->saveOperationProgress(operationId, value);
-            }
-        }, Qt::QueuedConnection);
-    };
-    m_async->submit<SaveResult>(
-        QStringLiteral("save"),
-        [snapshot, progress, cancelFlag]() { return saveFile(snapshot, progress, cancelFlag); },
-        this,
-        [this, operationId, cancelFlag](const SaveResult& result) {
-            if (m_saveCancelFlags.value(operationId) == cancelFlag) {
-                m_saveCancelFlags.remove(operationId);
-            }
-            emit saveOperationFinished(operationId, result);
-        });
-}
-
-void DocumentIO::cancelOperation(int operationId)
-{
-    const auto loadFlag = m_loadCancelFlags.value(operationId);
-    if (loadFlag) {
-        loadFlag->store(true, std::memory_order_relaxed);
-    }
-    const auto saveFlag = m_saveCancelFlags.value(operationId);
-    if (saveFlag) {
-        saveFlag->store(true, std::memory_order_relaxed);
-    }
-}
-
-void DocumentIO::cancelAllLoads()
-{
-    for (const auto& flag : m_loadCancelFlags) {
-        if (flag) {
-            flag->store(true, std::memory_order_relaxed);
-        }
-    }
-}
-
-void DocumentIO::cancelAllSaves()
-{
-    for (const auto& flag : m_saveCancelFlags) {
-        if (flag) {
-            flag->store(true, std::memory_order_relaxed);
-        }
-    }
+    return saveFileImpl(snapshot, context);
 }
 
 LoadResult DocumentIO::loadFileSync(const QString& filePath)
 {
-    return loadFile(filePath);
+    return loadFileImpl(filePath, nullptr);
 }
 
 SaveResult DocumentIO::saveFileSync(const TextSnapshot& snapshot)
 {
-    return saveFile(snapshot);
+    return saveFileImpl(snapshot, nullptr);
 }
