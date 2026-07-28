@@ -2,6 +2,7 @@
 
 #include "document/DocumentModel.h"
 #include "editing/EditorError.h"
+#include "search/CurrentFindSession.h"
 #include "session/EditorSession.h"
 
 #include <QFileInfo>
@@ -10,6 +11,8 @@
 
 EditorWorkspace::EditorWorkspace(QObject* parent)
     : QAbstractListModel(parent)
+    , m_currentFindSession(
+          new CurrentFindSession(&m_taskManager))
 {
     connect(&m_taskManager, &WorkspaceTaskManager::busyChanged, this, [this]() {
         updateSessionEnabled();
@@ -40,11 +43,17 @@ EditorWorkspace::EditorWorkspace(QObject* parent)
             [this](EditorErrorCode error) {
         showStatusMessage(EditorErrorUtil::toText(error));
     });
+    connect(
+        m_currentFindSession.get(),
+        &CurrentFindSession::errorOccurred,
+        this,
+        &EditorWorkspace::errorOccurred);
 }
 
 EditorWorkspace::~EditorWorkspace()
 {
     m_shuttingDown = true;
+    m_currentFindSession->end();
     cancelFileOperations();
     for (const auto& session : m_sessions) {
         session->shutdown();
@@ -116,6 +125,7 @@ void EditorWorkspace::setActiveIndex(int index)
         return;
     }
 
+    m_currentFindSession->end();
     const int oldIndex = m_activeIndex;
     m_activeIndex = index;
 
@@ -186,6 +196,11 @@ QString EditorWorkspace::statusMessage() const
         return QStringLiteral("Searching...");
     }
     return m_transientStatusMessage;
+}
+
+QObject* EditorWorkspace::currentFindSessionObject() const
+{
+    return m_currentFindSession.get();
 }
 
 void EditorWorkspace::openFile(const QString& filePath)
@@ -343,6 +358,7 @@ void EditorWorkspace::removeSession(int index)
         && m_operation->session == removedSession) {
         clearWorkspaceOperation();
     }
+    m_currentFindSession->end();
     removedSession->shutdown();
     beginRemoveRows(QModelIndex(), index, index);
     m_sessions.erase(m_sessions.begin() + index);
@@ -439,6 +455,22 @@ QObject* EditorWorkspace::sessionAt(int index) const
     return m_sessions[index].get();
 }
 
+bool EditorWorkspace::beginFind()
+{
+    if (m_shuttingDown || m_taskManager.isBusy()) {
+        emit errorOccurred(EditorErrorCode::TaskBusy);
+        return false;
+    }
+    EditorSession* session =
+        qobject_cast<EditorSession*>(
+            activeSessionObject());
+    if (!session) {
+        return false;
+    }
+    return m_currentFindSession->bindTarget(
+        session->findTarget());
+}
+
 bool EditorWorkspace::canLoadFile(
     const QString& filePath,
     const EditorSession* replacementTarget,
@@ -508,7 +540,7 @@ std::unique_ptr<EditorSession> EditorWorkspace::createSession(
     LoadedDocument loaded)
 {
     std::unique_ptr<EditorSession> session(
-        new EditorSession(m_taskManager, m_clipboard));
+        new EditorSession(m_clipboard));
     EditorSession* rawSession = session.get();
     connectSession(rawSession);
     if (!session->initialize(std::move(loaded))) {
@@ -562,6 +594,7 @@ bool EditorWorkspace::replaceSession(
     EditorSession* target,
     LoadedDocument loaded)
 {
+    m_currentFindSession->end();
     const int row = indexOfSession(target);
     if (row < 0) {
         return false;

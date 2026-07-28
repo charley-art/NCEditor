@@ -41,7 +41,6 @@ SearchResult initialResult(const SearchRequest& request)
     SearchResult result;
     result.query = request.query;
     result.revision = request.snapshot.revision;
-    result.requestId = request.requestId;
     return result;
 }
 

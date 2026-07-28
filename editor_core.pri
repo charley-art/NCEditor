@@ -24,7 +24,7 @@ SOURCES += \
     $$EDITOR_CORE_ROOT/src/decorations/TextDecorationStore.cpp \
     $$EDITOR_CORE_ROOT/src/parsing/ParserService.cpp \
     $$EDITOR_CORE_ROOT/src/search/SearchEngine.cpp \
-    $$EDITOR_CORE_ROOT/src/search/SearchState.cpp
+    $$EDITOR_CORE_ROOT/src/search/CurrentFindSession.cpp
 
 HEADERS += \
     $$EDITOR_CORE_ROOT/src/workspace/EditorWorkspace.h \
@@ -50,4 +50,4 @@ HEADERS += \
     $$EDITOR_CORE_ROOT/src/decorations/TextDecorationStore.h \
     $$EDITOR_CORE_ROOT/src/parsing/ParserService.h \
     $$EDITOR_CORE_ROOT/src/search/SearchEngine.h \
-    $$EDITOR_CORE_ROOT/src/search/SearchState.h
+    $$EDITOR_CORE_ROOT/src/search/CurrentFindSession.h

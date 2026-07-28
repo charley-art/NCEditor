@@ -20,7 +20,6 @@ struct SearchMatch {
 struct SearchRequest {
     TextSnapshot snapshot;
     QString query;
-    int requestId = 0;
     int maximumStoredMatches = 1000;
     int preferredOffset = 0;
     int startOffset = 0;
@@ -31,7 +30,6 @@ struct SearchResult {
     QString query;
     QVector<SearchMatch> matches;
     int revision = -1;
-    int requestId = 0;
     int totalMatchCount = -1;
     int cacheFirstOrdinal = 0;
     int selectedOrdinal = -1;

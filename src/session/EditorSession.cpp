@@ -9,9 +9,8 @@
 #include "layout/EditorViewLayout.h"
 #include "parsing/ParserService.h"
 #include "rendering/RenderFrame.h"
+#include "search/CurrentFindSession.h"
 #include "search/SearchEngine.h"
-#include "search/SearchState.h"
-#include "tasks/WorkspaceTaskManager.h"
 
 #include <QThread>
 
@@ -20,15 +19,272 @@
 #include <limits>
 #include <utility>
 
-EditorSession::EditorSession(WorkspaceTaskManager& taskManager,
-                             EditorClipboard& clipboard,
+class EditorSession::SessionFindTarget final
+    : public FindTarget {
+public:
+    explicit SessionFindTarget(EditorSession& session)
+        : m_session(session)
+    {
+        connect(
+            m_session.m_document.get(),
+            &DocumentModel::changed,
+            this,
+            [this](const DocumentChange& change) {
+                invalidateVisibleDecorations();
+                emit documentChanged(
+                    change,
+                    m_session.m_document->revision());
+                emit m_session.frameInvalidated();
+            });
+    }
+
+    TextSnapshot createFindSnapshot() const override
+    {
+        return m_session.m_document->createSearchSnapshot();
+    }
+
+    int findRevision() const override
+    {
+        return m_session.m_document->revision();
+    }
+
+    int findAnchorOffset() const override
+    {
+        return m_session.m_cursor->position();
+    }
+
+    bool isFindAvailable() const override
+    {
+        return !m_session.m_shuttingDown;
+    }
+
+    void updateFindPresentation(
+        const QString& query,
+        int revision,
+        const SearchMatch& currentMatch,
+        bool hasCurrentMatch) override
+    {
+        const bool unchanged =
+            m_query == query
+            && m_revision == revision
+            && m_hasCurrentMatch == hasCurrentMatch
+            && (!hasCurrentMatch
+                || (m_currentMatch.offset
+                        == currentMatch.offset
+                    && m_currentMatch.length
+                        == currentMatch.length));
+        if (unchanged) {
+            return;
+        }
+        m_query = query;
+        m_revision = revision;
+        m_currentMatch = currentMatch;
+        m_hasCurrentMatch = hasCurrentMatch;
+        invalidateVisibleDecorations();
+        emit m_session.frameInvalidated();
+    }
+
+    bool activateFindMatch(
+        const SearchMatch& match,
+        int expectedRevision) override
+    {
+        if (expectedRevision
+                != m_session.m_document->revision()
+            || match.length <= 0
+            || match.offset < 0
+            || match.offset + match.length
+                > m_session.m_document->length()) {
+            return false;
+        }
+        m_currentMatch = match;
+        m_hasCurrentMatch = true;
+        m_revision = expectedRevision;
+        m_session.m_cursor->selectRange(
+            match.offset,
+            match.offset + match.length);
+        m_session.m_viewLayout->updateVisibleRange();
+        invalidateVisibleDecorations();
+        emit m_session.frameInvalidated();
+        return true;
+    }
+
+    void clearFindPresentation() override
+    {
+        m_query.clear();
+        m_revision = -1;
+        m_currentMatch = SearchMatch();
+        m_hasCurrentMatch = false;
+        invalidateVisibleDecorations();
+        emit m_session.frameInvalidated();
+    }
+
+    bool replaceFindMatch(
+        const SearchMatch& match,
+        int expectedRevision,
+        const QString& replacement) override
+    {
+        if (expectedRevision
+                != m_session.m_document->revision()
+            || match.length <= 0
+            || match.offset < 0
+            || match.offset + match.length
+                > m_session.m_document->length()) {
+            return false;
+        }
+        const int revisionBefore =
+            m_session.m_document->revision();
+        m_session.replaceRange(
+            match.offset,
+            match.length,
+            replacement);
+        return m_session.m_document->revision()
+            != revisionBefore;
+    }
+
+    bool replaceAllFindMatches(
+        const QVector<SearchMatch>& matches,
+        int expectedRevision,
+        const QString& replacement) override
+    {
+        if (expectedRevision
+                != m_session.m_document->revision()
+            || matches.isEmpty()) {
+            return false;
+        }
+        QVector<QPair<int, int>> ranges;
+        ranges.reserve(matches.size());
+        for (const SearchMatch& match : matches) {
+            if (match.length <= 0
+                || match.offset < 0
+                || match.offset + match.length
+                    > m_session.m_document->length()) {
+                return false;
+            }
+            ranges.append(
+                qMakePair(match.offset, match.length));
+        }
+        const int revisionBefore =
+            m_session.m_document->revision();
+        m_session.replaceRanges(ranges, replacement);
+        return m_session.m_document->revision()
+            != revisionBefore;
+    }
+
+    void prepareVisibleDecorations(
+        const EditorLayoutSnapshot& layout)
+    {
+        if (m_query.isEmpty()
+            || m_revision != layout.documentRevision
+            || layout.lines.isEmpty()) {
+            invalidateVisibleDecorations();
+            return;
+        }
+
+        const int margin =
+            std::max(0, m_query.length() - 1);
+        const int visibleStart =
+            layout.visibleStartOffset;
+        const int visibleEnd =
+            layout.visibleEndOffset;
+        if (m_visibleQuery == m_query
+            && m_visibleRevision
+                == layout.documentRevision
+            && m_visibleStart == visibleStart
+            && m_visibleEnd == visibleEnd) {
+            return;
+        }
+
+        const TextSnapshot snapshot =
+            m_session.m_document->createSearchSnapshot();
+        QVector<TextDecoration> decorations;
+        int lastDecorationOffset = -1;
+        int lastDecorationLength = -1;
+        for (const PreparedLine& line : layout.lines) {
+            const int sliceStart =
+                line.lineStartOffset + line.firstColumn;
+            const int sliceEnd =
+                sliceStart + line.visibleText.length();
+            if (sliceEnd <= sliceStart) {
+                continue;
+            }
+            const int searchStart =
+                std::max(0, sliceStart - margin);
+            const int searchEnd = std::min(
+                m_session.m_document->length(),
+                sliceEnd + margin);
+            const QVector<SearchMatch> matches =
+                SearchEngine::findInRange(
+                    snapshot,
+                    m_query,
+                    searchStart,
+                    searchEnd,
+                    4096);
+            for (const SearchMatch& match : matches) {
+                if (match.offset + match.length
+                        <= sliceStart
+                    || match.offset >= sliceEnd
+                    || (match.offset
+                            == lastDecorationOffset
+                        && match.length
+                            == lastDecorationLength)) {
+                    continue;
+                }
+                TextDecoration decoration;
+                decoration.offset = match.offset;
+                decoration.length = match.length;
+                decoration.kind =
+                    m_hasCurrentMatch
+                        && m_currentMatch.offset
+                            == match.offset
+                        && m_currentMatch.length
+                            == match.length
+                    ? DecorationKind::CurrentSearchMatch
+                    : DecorationKind::SearchMatch;
+                decorations.append(decoration);
+                lastDecorationOffset = match.offset;
+                lastDecorationLength = match.length;
+            }
+        }
+        m_session.m_decorationStore->replace(
+            DecorationSource::Search,
+            layout.documentRevision,
+            decorations);
+        m_visibleQuery = m_query;
+        m_visibleRevision = layout.documentRevision;
+        m_visibleStart = visibleStart;
+        m_visibleEnd = visibleEnd;
+    }
+
+private:
+    void invalidateVisibleDecorations()
+    {
+        m_visibleQuery.clear();
+        m_visibleRevision = -1;
+        m_visibleStart = -1;
+        m_visibleEnd = -1;
+        m_session.m_decorationStore->clear(
+            DecorationSource::Search);
+    }
+
+private:
+    EditorSession& m_session;
+    QString m_query;
+    QString m_visibleQuery;
+    SearchMatch m_currentMatch;
+    int m_revision = -1;
+    int m_visibleRevision = -1;
+    int m_visibleStart = -1;
+    int m_visibleEnd = -1;
+    bool m_hasCurrentMatch = false;
+};
+
+EditorSession::EditorSession(EditorClipboard& clipboard,
                              QObject* parent)
-    : EditorSession(&taskManager, parent, &clipboard)
+    : EditorSession(parent, &clipboard)
 {
 }
 
-EditorSession::EditorSession(WorkspaceTaskManager* taskManager,
-                             QObject* parent,
+EditorSession::EditorSession(QObject* parent,
                              EditorClipboard* clipboard)
     : QObject(parent)
     , m_document(new DocumentModel)
@@ -38,8 +294,7 @@ EditorSession::EditorSession(WorkspaceTaskManager* taskManager,
           *m_document, m_viewConfig->layout))
     , m_parserService(new ParserService)
     , m_decorationStore(new TextDecorationStore)
-    , m_searchState(new SearchState)
-    , m_taskManager(taskManager)
+    , m_findTarget(new SessionFindTarget(*this))
     , m_clipboard(clipboard)
 {
     qRegisterMetaType<EditorErrorCode>("EditorErrorCode");
@@ -54,13 +309,6 @@ EditorSession::EditorSession(WorkspaceTaskManager* taskManager,
         ensureCursorVisible();
         emit frameInvalidated();
         emit inputMethodStateChanged();
-    });
-    m_searchRefreshTimer.setSingleShot(true);
-    m_searchRefreshTimer.setInterval(180);
-    connect(&m_searchRefreshTimer, &QTimer::timeout, this, [this]() {
-        startSearch(m_searchState->query(),
-                    m_refreshPreferredOffset,
-                    m_refreshSelectMatch);
     });
     connect(this, &EditorSession::cursorChanged,
             this, &EditorSession::scrollSummaryChanged);
@@ -79,9 +327,7 @@ void EditorSession::shutdown()
         return;
     }
     m_shuttingDown = true;
-    m_searchRefreshTimer.stop();
-    m_pendingSearch.valid = false;
-    cancelSearchTask();
+    m_findTarget->clearFindPresentation();
 }
 
 bool EditorSession::initialize(LoadedDocument loaded)
@@ -132,7 +378,10 @@ TextDecorationStore* EditorSession::decorationStore()
 {
     return m_decorationStore.get();
 }
-SearchState* EditorSession::searchState() { return m_searchState.get(); }
+FindTarget* EditorSession::findTargetForTests() const
+{
+    return m_findTarget.get();
+}
 DocumentModel* EditorSession::mutableDocumentForTests() { return m_document.get(); }
 EditorViewLayout* EditorSession::viewLayoutForTests()
 {
@@ -253,7 +502,7 @@ void EditorSession::prepareVisibleHighlights(
     //     layout.documentRevision,
     //     syntaxDecorations);
     m_decorationStore->clear(DecorationSource::Syntax);
-    prepareVisibleSearchDecorations(layout);
+    m_findTarget->prepareVisibleDecorations(layout);
 }
 
 void EditorSession::insertText(const QString& text)
@@ -575,69 +824,6 @@ void EditorSession::setEnabled(bool enabled)
     }
     emit interactionEnabledChanged();
 }
-bool EditorSession::isLoading() const { return m_searchState->isSearching(); }
-int EditorSession::searchResultCount() const
-{
-    return m_searchState->totalMatchCount();
-}
-int EditorSession::currentSearchIndex() const
-{
-    return m_searchState->currentOrdinal();
-}
-
-QString EditorSession::searchSummary() const
-{
-    if (m_searchState->queryTooLong()) {
-        return QStringLiteral("查询过长（上限 %1 个字符）")
-            .arg(EditorLimits::MaximumSearchQueryLength);
-    }
-    if (m_searchState->totalMatchCount() <= 0) {
-        return m_searchState->isSearching() ? QStringLiteral("搜索中...")
-                                            : QStringLiteral("0/0");
-    }
-    const QString total =
-        QString::number(m_searchState->totalMatchCount());
-    const QString current =
-        QString::number(std::max(
-            0, m_searchState->currentOrdinal() + 1));
-    return QStringLiteral("%1/%2")
-        .arg(current)
-        .arg(total);
-}
-
-int EditorSession::maximumSearchQueryLength() const
-{
-    return EditorLimits::MaximumSearchQueryLength;
-}
-
-bool EditorSession::replaceAllAllowed() const
-{
-    const int count = m_searchState->totalMatchCount();
-    return !m_searchState->isSearching()
-        && count > 0
-        && count <= MaxReplaceAllMatches
-        && m_searchState->hasCompleteMatchSet()
-        && m_searchState->revision() == m_document->revision();
-}
-
-int EditorSession::replaceAllLimit() const { return MaxReplaceAllMatches; }
-
-QString EditorSession::replaceAllStatus() const
-{
-    const int count = m_searchState->totalMatchCount();
-    if (m_searchState->isSearching()) {
-        return QStringLiteral("正在查找，请稍候。");
-    }
-    if (count <= 0) {
-        return {};
-    }
-    if (count > MaxReplaceAllMatches
-        || !m_searchState->hasCompleteMatchSet()) {
-        return QStringLiteral("匹配数量超过上限 %1，请使用单个替换。")
-            .arg(MaxReplaceAllMatches);
-    }
-    return QStringLiteral("可全部替换 %1 处匹配。").arg(count);
-}
 
 qreal EditorSession::verticalScrollPosition() const
 {
@@ -754,124 +940,6 @@ void EditorSession::clearSelection()
     }
 }
 
-void EditorSession::findText(const QString& query)
-{
-    if (m_enabled || m_searchTaskRunning) {
-        startSearch(query, m_cursor->position(), true);
-    }
-}
-
-void EditorSession::endSearch()
-{
-    m_searchRefreshTimer.stop();
-    m_pendingSearch.valid = false;
-    cancelSearchTask();
-    ++m_nextSearchRequestId;
-    m_searchState->clearSearch();
-    invalidateVisibleSearchDecorations();
-    emit loadingChanged();
-    emit searchChanged();
-    emit frameInvalidated();
-}
-
-void EditorSession::findNext()
-{
-    if (!m_enabled) {
-        return;
-    }
-    if (m_searchState->isSearching()) {
-        return;
-    }
-    if (m_searchState->nextInWindow(true)) {
-        selectSearchMatch();
-        emit searchChanged();
-        emit frameInvalidated();
-        return;
-    }
-    if (m_searchState->totalMatchCount() > 0) {
-        startDirectionalSearch(SearchDirection::Forward);
-    }
-}
-
-void EditorSession::findPrevious()
-{
-    if (!m_enabled) {
-        return;
-    }
-    if (m_searchState->isSearching()) {
-        return;
-    }
-    if (m_searchState->previousInWindow(true)) {
-        selectSearchMatch();
-        emit searchChanged();
-        emit frameInvalidated();
-        return;
-    }
-    if (m_searchState->totalMatchCount() > 0) {
-        startDirectionalSearch(SearchDirection::Backward);
-    }
-}
-
-void EditorSession::replaceCurrent(const QString& query,
-                                   const QString& replacement)
-{
-    if (!m_enabled || query.isEmpty()) {
-        return;
-    }
-    if (m_searchState->query() != query) {
-        findText(query);
-        return;
-    }
-    if (m_searchState->isSearching() || !m_searchState->hasCurrentMatch()) {
-        return;
-    }
-    const SearchMatch match = m_searchState->currentMatch();
-    const TextSnapshot snapshot = m_document->createSearchSnapshot();
-    if (snapshot.revision != m_searchState->revision()
-        || !SearchEngine::matchesAt(snapshot, query, match.offset)) {
-        m_searchState->invalidateResults(m_document->revision());
-        invalidateVisibleSearchDecorations();
-        emit searchChanged();
-        emit frameInvalidated();
-        return;
-    }
-    const int nextSearchOffset = match.offset + replacement.length();
-    const int revisionBefore = m_document->revision();
-    replaceRange(match.offset, match.length, replacement);
-    if (m_document->revision() == revisionBefore) {
-        return;
-    }
-    scheduleSearchRefresh(nextSearchOffset, true);
-}
-
-void EditorSession::replaceAll(const QString& query,
-                               const QString& replacement)
-{
-    if (!m_enabled || query.isEmpty()) {
-        return;
-    }
-    if (m_searchState->query() != query) {
-        findText(query);
-        return;
-    }
-    if (m_searchState->isSearching()) {
-        return;
-    }
-    if (!replaceAllAllowed()) {
-        emit errorOccurred(EditorErrorCode::ReplaceAllUnavailable);
-        emit searchChanged();
-        emit frameInvalidated();
-        return;
-    }
-    QVector<QPair<int, int>> ranges;
-    ranges.reserve(m_searchState->matches().size());
-    for (const SearchMatch& match : m_searchState->matches()) {
-        ranges.append(qMakePair(match.offset, match.length));
-    }
-    replaceRanges(ranges, replacement);
-    scheduleSearchRefresh(m_cursor->position(), false);
-}
-
 void EditorSession::applyCommand(EditCommand command)
 {
     if (command.isEmpty() || m_shuttingDown || !m_enabled) {
@@ -911,18 +979,8 @@ void EditorSession::finishEdit(const EditResult& result)
     m_cursor->notifyDocumentChanged();
     m_cursor->setSelection(result.selection);
     m_decorationStore->clear(DecorationSource::Syntax);
-    m_pendingSearch.valid = false;
-    cancelSearchTask();
-    ++m_nextSearchRequestId;
-    m_searchState->invalidateResults(m_document->revision());
-    invalidateVisibleSearchDecorations();
-    if (!m_searchState->query().isEmpty() && !m_searchState->queryTooLong()) {
-        scheduleSearchRefresh(m_cursor->position(), false);
-    }
     m_viewLayout->updateVisibleRange();
     emit historyChanged();
-    emit loadingChanged();
-    emit searchChanged();
     emit scrollChanged();
     emit frameInvalidated();
 }
@@ -971,326 +1029,7 @@ QString EditorSession::normalizeLineEndings(const QString& text)
     return normalized;
 }
 
-void EditorSession::startSearch(const QString& query,
-                                int preferredOffset,
-                                bool selectMatch)
+FindTarget* EditorSession::findTarget() const
 {
-    m_searchRefreshTimer.stop();
-    const int requestId = ++m_nextSearchRequestId;
-    const bool queryTooLong = query.length() > EditorLimits::MaximumSearchQueryLength;
-    m_searchState->setQueryTooLong(queryTooLong);
-    m_searchState->begin(query, requestId, m_document->revision());
-    invalidateVisibleSearchDecorations();
-
-    if (query.isEmpty() || queryTooLong) {
-        m_pendingSearch.valid = false;
-        cancelSearchTask();
-        emit loadingChanged();
-        emit searchChanged();
-        emit frameInvalidated();
-        return;
-    }
-
-    if (m_searchTaskRunning) {
-        cancelSearchTask();
-        m_pendingSearch.query = query;
-        m_pendingSearch.requestId = requestId;
-        m_pendingSearch.revision = m_document->revision();
-        m_pendingSearch.operation = SearchOperation::Collect;
-        m_pendingSearch.anchorOffset = 0;
-        m_pendingSearch.preferredOffset = preferredOffset;
-        m_pendingSearch.selectMatch = selectMatch;
-        m_pendingSearch.valid = true;
-        emit loadingChanged();
-        emit searchChanged();
-        emit frameInvalidated();
-        return;
-    }
-
-    launchSearch(query,
-                 requestId,
-                 m_document->revision(),
-                 SearchOperation::Collect,
-                 0,
-                 preferredOffset,
-                 selectMatch);
-}
-
-void EditorSession::startDirectionalSearch(SearchDirection direction)
-{
-    if (m_searchState->query().isEmpty()
-        || m_searchState->queryTooLong()) {
-        return;
-    }
-
-    const int requestId = ++m_nextSearchRequestId;
-    m_searchState->beginNavigation(requestId);
-    const SearchOperation operation =
-        direction == SearchDirection::Forward
-            ? SearchOperation::WindowForward
-            : SearchOperation::WindowBackward;
-    const SearchMatch current = m_searchState->currentMatch();
-    const int anchorOffset = m_searchState->hasCurrentMatch()
-        ? (direction == SearchDirection::Forward
-               ? current.offset + std::max(1, current.length)
-               : current.offset)
-        : m_cursor->position();
-
-    if (m_searchTaskRunning) {
-        cancelSearchTask();
-        m_pendingSearch.query = m_searchState->query();
-        m_pendingSearch.requestId = requestId;
-        m_pendingSearch.revision = m_document->revision();
-        m_pendingSearch.operation = operation;
-        m_pendingSearch.anchorOffset = anchorOffset;
-        m_pendingSearch.preferredOffset = anchorOffset;
-        m_pendingSearch.selectMatch = true;
-        m_pendingSearch.valid = true;
-        return;
-    }
-
-    launchSearch(m_searchState->query(),
-                 requestId,
-                 m_document->revision(),
-                 operation,
-                 anchorOffset,
-                 anchorOffset,
-                 true);
-}
-
-void EditorSession::launchSearch(const QString& query,
-                                 int requestId,
-                                 int revision,
-                                 SearchOperation operation,
-                                 int anchorOffset,
-                                 int preferredOffset,
-                                 bool selectMatch)
-{
-    if (m_shuttingDown || revision != m_document->revision()
-        || requestId != m_searchState->requestId()) {
-        return;
-    }
-
-    SearchRequest request;
-    request.snapshot = m_document->createSearchSnapshot();
-    request.query = query;
-    request.requestId = requestId;
-    request.maximumStoredMatches = MaxReplaceAllMatches;
-    request.preferredOffset = preferredOffset;
-    request.startOffset = 0;
-    request.endOffset = -1;
-    m_searchTaskRunning = true;
-    m_runningSearchOperation = operation;
-    m_runningSearchSourceOrdinal =
-        m_searchState->currentOrdinal();
-    m_runningSearchSelectMatch = selectMatch;
-    if (!m_taskManager) {
-        SearchResult result;
-        if (operation == SearchOperation::Collect) {
-            result = SearchEngine::findAll(request);
-        } else {
-            const SearchDirection direction =
-                operation == SearchOperation::WindowForward
-                    ? SearchDirection::Forward
-                    : SearchDirection::Backward;
-            result = SearchEngine::findWindow(
-                request, direction, anchorOffset, true);
-        }
-        handleSearchResult(result);
-        return;
-    }
-    m_searchTaskId = m_taskManager->submit<SearchResult>(
-        WorkspaceTaskType::Search,
-        this,
-        [request, operation, anchorOffset](TaskContext& context) {
-            if (operation == SearchOperation::Collect) {
-                return SearchEngine::findAll(request, &context);
-            }
-            const SearchDirection direction =
-                operation == SearchOperation::WindowForward
-                    ? SearchDirection::Forward
-                    : SearchDirection::Backward;
-            return SearchEngine::findWindow(
-                request, direction, anchorOffset, true, &context);
-        },
-        [this](const SearchResult& result) {
-            handleSearchResult(result);
-        });
-    if (m_searchTaskId < 0) {
-        m_searchTaskRunning = false;
-        m_searchState->invalidateResults(m_document->revision());
-        emit errorOccurred(EditorErrorCode::TaskBusy);
-    }
-    emit loadingChanged();
-    emit searchChanged();
-    emit frameInvalidated();
-}
-
-void EditorSession::handleSearchResult(const SearchResult& result)
-{
-    const SearchOperation completedOperation = m_runningSearchOperation;
-    const int sourceOrdinal = m_runningSearchSourceOrdinal;
-    const bool selectMatch = m_runningSearchSelectMatch;
-    m_searchTaskRunning = false;
-    m_searchTaskId = -1;
-    if (m_pendingSearch.valid) {
-        const PendingSearch pending = m_pendingSearch;
-        m_pendingSearch.valid = false;
-        launchSearch(pending.query,
-                     pending.requestId,
-                     pending.revision,
-                     pending.operation,
-                     pending.anchorOffset,
-                     pending.preferredOffset,
-                     pending.selectMatch);
-        return;
-    }
-
-    bool applied = false;
-    if (result.revision == m_document->revision()) {
-        if (completedOperation == SearchOperation::Collect) {
-            applied = m_searchState->applyResult(result);
-        } else if (m_searchState->accepts(result)) {
-            if (!result.matches.isEmpty()) {
-                const bool forward =
-                    completedOperation
-                    == SearchOperation::WindowForward;
-                const int firstOrdinal = result.wrapped
-                    ? (forward
-                           ? 0
-                           : m_searchState->totalMatchCount()
-                               - result.matches.size())
-                    : (forward
-                           ? sourceOrdinal + 1
-                           : sourceOrdinal
-                               - result.matches.size());
-                m_searchState->replaceWindow(
-                    result.matches,
-                    firstOrdinal);
-                m_searchState->setCurrentCachedIndex(
-                    forward
-                        ? 0
-                        : result.matches.size() - 1);
-                applied = true;
-            }
-        }
-    }
-    if (applied && selectMatch) {
-        selectSearchMatch();
-    }
-    invalidateVisibleSearchDecorations();
-    emit loadingChanged();
-    emit searchChanged();
-    emit frameInvalidated();
-}
-
-void EditorSession::cancelSearchTask()
-{
-    if (m_taskManager && m_searchTaskId >= 0) {
-        m_taskManager->cancel(m_searchTaskId);
-    }
-}
-
-void EditorSession::scheduleSearchRefresh(
-    int preferredOffset,
-    bool selectMatch)
-{
-    m_refreshPreferredOffset = std::max(
-        0, std::min(preferredOffset, m_document->length()));
-    m_refreshSelectMatch = selectMatch;
-    m_searchRefreshTimer.start();
-}
-
-void EditorSession::invalidateVisibleSearchDecorations()
-{
-    m_visibleSearchQuery.clear();
-    m_visibleSearchRevision = -1;
-    m_visibleSearchStart = -1;
-    m_visibleSearchEnd = -1;
-    m_decorationStore->clear(DecorationSource::Search);
-}
-
-void EditorSession::prepareVisibleSearchDecorations(
-    const EditorLayoutSnapshot& layout)
-{
-    const QString query = m_searchState->query();
-    if (query.isEmpty() || m_searchState->queryTooLong()
-        || layout.lines.isEmpty()) {
-        invalidateVisibleSearchDecorations();
-        return;
-    }
-
-    const int margin = std::max(0, query.length() - 1);
-    const int visibleStart = layout.visibleStartOffset;
-    const int visibleEnd = layout.visibleEndOffset;
-    if (m_visibleSearchQuery == query
-        && m_visibleSearchRevision == layout.documentRevision
-        && m_visibleSearchStart == visibleStart
-        && m_visibleSearchEnd == visibleEnd) {
-        return;
-    }
-
-    const TextSnapshot snapshot = m_document->createSearchSnapshot();
-    QVector<TextDecoration> decorations;
-    const SearchMatch current = m_searchState->currentMatch();
-    int lastDecorationOffset = -1;
-    int lastDecorationLength = -1;
-    for (const PreparedLine& line : layout.lines) {
-        const int sliceStart =
-            line.lineStartOffset + line.firstColumn;
-        const int sliceEnd =
-            sliceStart + line.visibleText.length();
-        if (sliceEnd <= sliceStart) {
-            continue;
-        }
-        const int searchStart =
-            std::max(0, sliceStart - margin);
-        const int searchEnd = std::min(
-            m_document->length(), sliceEnd + margin);
-        const QVector<SearchMatch> matches =
-            SearchEngine::findInRange(
-                snapshot,
-                query,
-                searchStart,
-                searchEnd,
-                4096);
-        for (const SearchMatch& match : matches) {
-            if (match.offset + match.length <= sliceStart
-                || match.offset >= sliceEnd
-                || (match.offset == lastDecorationOffset
-                    && match.length == lastDecorationLength)) {
-                continue;
-            }
-            TextDecoration decoration;
-            decoration.offset = match.offset;
-            decoration.length = match.length;
-            decoration.kind = m_searchState->hasCurrentMatch()
-                    && current.offset == match.offset
-                    && current.length == match.length
-                ? DecorationKind::CurrentSearchMatch
-                : DecorationKind::SearchMatch;
-            decorations.append(decoration);
-            lastDecorationOffset = match.offset;
-            lastDecorationLength = match.length;
-        }
-    }
-    m_decorationStore->replace(
-        DecorationSource::Search,
-        layout.documentRevision,
-        decorations);
-    m_visibleSearchQuery = query;
-    m_visibleSearchRevision = layout.documentRevision;
-    m_visibleSearchStart = visibleStart;
-    m_visibleSearchEnd = visibleEnd;
-}
-
-void EditorSession::selectSearchMatch()
-{
-    if (!m_searchState->hasCurrentMatch()) {
-        return;
-    }
-    const SearchMatch match = m_searchState->currentMatch();
-    m_cursor->selectRange(match.offset, match.offset + match.length);
-    m_viewLayout->updateVisibleRange();
-    invalidateVisibleSearchDecorations();
+    return m_findTarget.get();
 }

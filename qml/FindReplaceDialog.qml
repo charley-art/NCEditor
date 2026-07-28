@@ -4,7 +4,7 @@ import QtQuick.Layouts 1.15
 
 Popup {
     id: root
-    property QtObject session: null
+    property QtObject findSession: null
     property alias queryText: queryField.text
     property alias replacementText: replacementField.text
     property string submittedQuery: ""
@@ -18,29 +18,29 @@ Popup {
     function submitSearch() {
         searchDelay.stop()
         submittedQuery = queryField.text
-        if (session)
-            session.findText(queryField.text)
+        if (findSession)
+            findSession.findText(queryField.text)
     }
 
     function executeCommand(command) {
-        if (!session)
+        if (!findSession)
             return
         if (command === previousCommand)
-            session.findPrevious()
+            findSession.findPrevious()
         else if (command === nextCommand)
-            session.findNext()
+            findSession.findNext()
         else if (command === replaceCommand)
-            session.replaceCurrent(queryField.text, replacementField.text)
+            findSession.replaceCurrent(queryField.text, replacementField.text)
         else if (command === replaceAllCommand)
-            session.replaceAll(queryField.text, replacementField.text)
+            findSession.replaceAll(queryField.text, replacementField.text)
     }
 
     function requestCommand(command) {
-        if (!session)
+        if (!findSession)
             return
         if (searchDelay.running
                 || submittedQuery !== queryField.text
-                || session.loading) {
+                || findSession.loading) {
             pendingCommand = command
             if (searchDelay.running
                     || submittedQuery !== queryField.text)
@@ -113,7 +113,7 @@ Popup {
                 Layout.fillWidth: true
                 color: "#edf3fb"
                 selectByMouse: true
-                maximumLength: root.session ? root.session.maximumSearchQueryLength : 65536
+                maximumLength: root.findSession ? root.findSession.maximumSearchQueryLength : 65536
                 background: Rectangle { color: "#141d2d"; border.color: "#34435d"; radius: 3 }
                 onTextChanged: {
                     root.pendingCommand = 0
@@ -125,15 +125,23 @@ Popup {
             }
 
             Label {
-                text: "查找结果：" + (root.session ? root.session.searchSummary : "0/0")
+                text: "查找结果：" + (root.findSession ? root.findSession.searchSummary : "0/0")
                 color: "#b9c4d4"
             }
             Button {
                 text: "上一个"
+                enabled: !!root.findSession
+                    && root.findSession.active
+                    && !root.findSession.loading
+                    && root.findSession.searchResultCount > 0
                 onClicked: root.requestCommand(root.previousCommand)
             }
             Button {
                 text: "下一个"
+                enabled: !!root.findSession
+                    && root.findSession.active
+                    && !root.findSession.loading
+                    && root.findSession.searchResultCount > 0
                 onClicked: root.requestCommand(root.nextCommand)
             }
 
@@ -160,20 +168,27 @@ Popup {
             Button {
                 text: "替换"
                 visible: replaceCheck.checked
+                enabled: !!root.findSession
+                    && root.findSession.active
+                    && !root.findSession.loading
+                    && root.findSession.searchResultCount > 0
                 onClicked: root.requestCommand(root.replaceCommand)
             }
             Button {
                 text: "全部替换"
                 visible: replaceCheck.checked
-                enabled: !!root.session
+                enabled: !!root.findSession
+                    && root.findSession.active
+                    && !root.findSession.loading
+                    && root.findSession.searchResultCount > 0
                 onClicked: root.requestCommand(root.replaceAllCommand)
             }
 
             Label {
                 Layout.columnSpan: 3
                 Layout.fillWidth: true
-                visible: replaceCheck.checked && root.session && root.session.replaceAllStatus.length > 0
-                text: root.session ? root.session.replaceAllStatus : ""
+                visible: replaceCheck.checked && root.findSession && root.findSession.replaceAllStatus.length > 0
+                text: root.findSession ? root.findSession.replaceAllStatus : ""
                 color: "#ffbf69"
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -196,23 +211,25 @@ Popup {
         searchDelay.stop()
         pendingCommand = 0
         submittedQuery = ""
-        var closingSession = session
-        if (closingSession)
-            closingSession.endSearch()
-        session = null
+        if (findSession)
+            findSession.end()
     }
 
     Connections {
-        target: root.session ? root.session : null
+        target: root.findSession
         function onSearchChanged() {
-            if (!root.session
+            if (!root.findSession
                     || root.pendingCommand === 0
-                    || root.session.loading
+                    || root.findSession.loading
                     || root.submittedQuery !== queryField.text)
                 return
             var command = root.pendingCommand
             root.pendingCommand = 0
             root.executeCommand(command)
+        }
+        function onCloseRequested() {
+            if (root.visible)
+                root.close()
         }
     }
 }

@@ -14,7 +14,7 @@
 #include "qmlitems/EditorViewItem.h"
 #include "rendering/RenderFrame.h"
 #include "rendering/Renderer.h"
-#include "search/SearchState.h"
+#include "search/CurrentFindSession.h"
 #include "session/EditorSession.h"
 #include "tasks/WorkspaceTaskManager.h"
 #include "workspace/EditorWorkspace.h"
@@ -58,6 +58,89 @@ LoadedDocument makeDocument(const QString& text)
     document.lineEnding = QStringLiteral("\n");
     return document;
 }
+
+std::unique_ptr<CurrentFindSession> makeFindSession(
+    EditorSession& session,
+    WorkspaceTaskManager* taskManager = nullptr)
+{
+    std::unique_ptr<CurrentFindSession> find(
+        new CurrentFindSession(taskManager));
+    if (!find->bindTarget(
+            session.findTargetForTests())) {
+        return std::unique_ptr<CurrentFindSession>();
+    }
+    return find;
+}
+
+class TestEditorSession : public EditorSession {
+public:
+    explicit TestEditorSession(
+        WorkspaceTaskManager* taskManager = nullptr,
+        QObject* parent = nullptr,
+        EditorClipboard* clipboard = nullptr)
+        : EditorSession(parent, clipboard)
+        , m_find(taskManager)
+    {
+        m_find.bindTarget(findTargetForTests());
+    }
+
+    CurrentFindSession* searchState()
+    {
+        return &m_find;
+    }
+
+    bool isLoading() const
+    {
+        return m_find.isLoading();
+    }
+
+    int searchResultCount() const
+    {
+        return m_find.searchResultCount();
+    }
+
+    QString searchSummary() const
+    {
+        return m_find.searchSummary();
+    }
+
+    void findText(const QString& query)
+    {
+        m_find.findText(query);
+    }
+
+    void endSearch()
+    {
+        m_find.end();
+    }
+
+    void findNext()
+    {
+        m_find.findNext();
+    }
+
+    void findPrevious()
+    {
+        m_find.findPrevious();
+    }
+
+    void replaceCurrent(
+        const QString& query,
+        const QString& replacement)
+    {
+        m_find.replaceCurrent(query, replacement);
+    }
+
+    void replaceAll(
+        const QString& query,
+        const QString& replacement)
+    {
+        m_find.replaceAll(query, replacement);
+    }
+
+private:
+    CurrentFindSession m_find;
+};
 
 EditResult applyDocumentEdit(DocumentModel& document,
                              int offset,
@@ -375,6 +458,8 @@ private slots:
     void rapid100MiBEditsDebounceSearchRefreshIntoOneTask();
     void closingSearchStops100MiBRefreshAfterLaterEdits();
     void closingSearchCancelsRunning100MiBTask();
+    void currentFindTargetDestructionCancelsRunningTask();
+    void currentFindTargetRebindIgnoresOldDocumentChanges();
     void searchStopsAtStoredMatchLimitAndDisablesReplaceAll();
     void searchCentersBoundedWindowAroundCursorAndReportsGlobalOrdinal();
     void limitedSearchFindNextAndReplaceContinuePastStoredMatches();
@@ -680,8 +765,11 @@ void EditorCoreTests::findDialogQueuesActionsUntilSearchCompletes()
     QVERIFY2(QFile::exists(qmlPath), qPrintable(qmlPath));
 
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    EditorSession session;
     session.initialize(makeDocument(QStringLiteral("s a s")));
+    std::unique_ptr<CurrentFindSession> find =
+        makeFindSession(session, &async);
+    QVERIFY(find);
 
     QQmlEngine engine;
     QStringList qmlWarnings;
@@ -699,8 +787,9 @@ void EditorCoreTests::findDialogQueuesActionsUntilSearchCompletes()
     std::unique_ptr<QObject> object(component.create());
     QVERIFY2(object, qPrintable(component.errorString()));
     QVERIFY(object->setProperty(
-        "session",
-        QVariant::fromValue(static_cast<QObject*>(&session))));
+        "findSession",
+        QVariant::fromValue(
+            static_cast<QObject*>(find.get()))));
     QCoreApplication::processEvents();
     QVERIFY2(
         qmlWarnings.isEmpty(),
@@ -711,22 +800,22 @@ void EditorCoreTests::findDialogQueuesActionsUntilSearchCompletes()
         object.get(),
         "requestCommand",
         Q_ARG(QVariant, QVariant(2))));
-    QTRY_VERIFY_WITH_TIMEOUT(!session.isLoading(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!find->isLoading(), 5000);
     QTRY_COMPARE_WITH_TIMEOUT(
-        session.searchState()->currentMatch().offset, 4, 5000);
-    QCOMPARE(session.searchResultCount(), 2);
+        find->currentMatch().offset, 4, 5000);
+    QCOMPARE(find->searchResultCount(), 2);
 
     QVERIFY(QMetaObject::invokeMethod(
         object.get(),
         "requestCommand",
         Q_ARG(QVariant, QVariant(1))));
-    QCOMPARE(session.searchState()->currentMatch().offset, 0);
+    QCOMPARE(find->currentMatch().offset, 0);
 
     QVERIFY(QMetaObject::invokeMethod(
         object.get(),
         "requestCommand",
         Q_ARG(QVariant, QVariant(2))));
-    QCOMPARE(session.searchState()->currentMatch().offset, 4);
+    QCOMPARE(find->currentMatch().offset, 4);
 
     QVERIFY(object->setProperty(
         "replacementText", QStringLiteral("X")));
@@ -738,7 +827,7 @@ void EditorCoreTests::findDialogQueuesActionsUntilSearchCompletes()
         session.document()->allText(),
         QStringLiteral("s a X"),
         5000);
-    session.endSearch();
+    find->end();
 }
 
 void EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport()
@@ -1318,7 +1407,7 @@ void EditorCoreTests::standardClipboardShortcutsAreIgnored()
 {
     EditorClipboard clipboard;
     QVERIFY(clipboard.setText(QStringLiteral("sentinel")));
-    EditorSession session(nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, &clipboard);
     session.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
     session.cursor()->selectRange(0, 3);
     EditorViewItem item;
@@ -1352,7 +1441,7 @@ void EditorCoreTests::internalClipboardRejectsOversizedTextWithoutReplacingConte
     QVERIFY(!clipboard.setText(oversized));
     QCOMPARE(clipboard.text(), QStringLiteral("kept"));
 
-    EditorSession session(nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, &clipboard);
     session.initialize(makeDocument(oversized));
     session.cursor()->selectRange(0, oversized.length());
     QSignalSpy errorSpy(&session, &EditorSession::errorOccurred);
@@ -1366,14 +1455,14 @@ void EditorCoreTests::internalClipboardSurvivesSourceSessionDestruction()
 {
     EditorClipboard clipboard;
     {
-        EditorSession source(nullptr, nullptr, &clipboard);
+        EditorSession source(nullptr, &clipboard);
         source.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
         source.cursor()->selectRange(0, 4);
         source.copySelection();
         QCOMPARE(clipboard.text(), QStringLiteral("G54\n"));
     }
 
-    EditorSession target(nullptr, nullptr, &clipboard);
+    EditorSession target(nullptr, &clipboard);
     target.initialize(makeDocument(QStringLiteral("M30\n")));
     target.cursor()->setPosition(0);
     target.paste();
@@ -1383,12 +1472,12 @@ void EditorCoreTests::internalClipboardSurvivesSourceSessionDestruction()
 void EditorCoreTests::internalClipboardCrossSessionCopyPasteAndUndo()
 {
     EditorClipboard clipboard;
-    EditorSession source(nullptr, nullptr, &clipboard);
+    EditorSession source(nullptr, &clipboard);
     source.initialize(makeDocument(QStringLiteral("G54\n")));
     source.cursor()->selectRange(0, source.document()->length());
     source.copySelection();
 
-    EditorSession target(nullptr, nullptr, &clipboard);
+    EditorSession target(nullptr, &clipboard);
     target.initialize(makeDocument(QStringLiteral("OLD\nM30\n")));
     target.cursor()->selectRange(0, 4);
     target.paste();
@@ -1406,7 +1495,7 @@ void EditorCoreTests::internalClipboardCrossSessionCopyPasteAndUndo()
 void EditorCoreTests::internalClipboardCutPasteAndUndoRestoreSelection()
 {
     EditorClipboard clipboard;
-    EditorSession session(nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, &clipboard);
     session.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
     session.cursor()->selectRange(0, 4);
 
@@ -1427,7 +1516,7 @@ void EditorCoreTests::internalClipboardCutPasteAndUndoRestoreSelection()
 void EditorCoreTests::emptyInternalClipboardPasteHasNoEffect()
 {
     EditorClipboard clipboard;
-    EditorSession session(nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, &clipboard);
     session.initialize(makeDocument(QStringLiteral("G54\n")));
     session.cursor()->setPosition(2);
 
@@ -1890,7 +1979,7 @@ void EditorCoreTests::largeChunkedDocumentCoreOperationsStayBounded()
 
     QElapsedTimer timer;
     timer.start();
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(loaded);
     verifyElapsedBelow("large document initialize", timer.elapsed(), 5000);
 
@@ -2029,7 +2118,7 @@ void EditorCoreTests::singleLine100MiBDeleteAllUndoUsesCachedLineStarts()
 void EditorCoreTests::largeChunkedDocumentSelectionExtractionStaysBounded()
 {
     EditorClipboard clipboard;
-    EditorSession session(nullptr, nullptr, &clipboard);
+    EditorSession session(nullptr, &clipboard);
     session.initialize(makeLargeChunkedDocument());
     const int documentLength = session.document()->length();
     QVERIFY(documentLength >= 40 * 1024 * 1024);
@@ -2422,7 +2511,7 @@ void EditorCoreTests::singleLine100MiBVisibleInteractionStaysBounded()
         loaded.chunks.append(chunkText);
     }
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(std::move(loaded));
     QCOMPARE(session.document()->length(), documentLength);
     QCOMPARE(session.document()->lineCount(), 1);
@@ -2882,7 +2971,7 @@ void EditorCoreTests::documentIOLoadsEditsAndSaves100MiBLfFileInChunks()
     QCOMPARE(loadedDocumentLineCount(loadResult.document), rowCount + 1);
 
     timer.restart();
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(loadResult.document);
     verifyElapsedBelow("100MiB session initialize", timer.elapsed(), 5000);
 
@@ -3209,7 +3298,7 @@ void EditorCoreTests::searchFindsMatchAcrossInternalScanWindowBoundary()
     QString text(windowLength - 1, QLatin1Char('X'));
     text.append(QStringLiteral("ABC\nM30\n"));
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeDocument(text));
     session.findText(QStringLiteral("ABC"));
 
@@ -3231,7 +3320,7 @@ void EditorCoreTests::asyncSearchAppliesOnlyLatestQueryResult()
     }
 
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    TestEditorSession session(&async);
     session.initialize(makeDocument(text));
 
     session.findText(QStringLiteral("UNMATCHED_LONG_PATTERN"));
@@ -3248,7 +3337,7 @@ void EditorCoreTests::asyncSearchAppliesOnlyLatestQueryResult()
 void EditorCoreTests::rapid100MiBSearchesCancelStaleWorkAndApplyLatestResult()
 {
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    TestEditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
     for (int i = 0; i < 24; ++i) {
@@ -3268,7 +3357,7 @@ void EditorCoreTests::rapid100MiBSearchesCancelStaleWorkAndApplyLatestResult()
 void EditorCoreTests::oversizedSearchQueryIsRejectedBeforeStarting100MiBTask()
 {
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    TestEditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
     const QString oversized(EditorLimits::MaximumSearchQueryLength + 1, QLatin1Char('G'));
@@ -3301,7 +3390,7 @@ void EditorCoreTests::maximumLengthSearchQueryMatchesAcrossStorageBoundary()
     chunks.append(QStringLiteral("PREFIX") + query.left(split));
     chunks.append(query.mid(split) + QStringLiteral("SUFFIX"));
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeChunkedDocument(chunks));
     session.findText(query);
 
@@ -3320,7 +3409,7 @@ void EditorCoreTests::longSearchQueryAcrossThousandsOf100MiBFragmentsStaysBounde
         loaded.chunks.append(chunk);
     }
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(loaded);
     constexpr int queryLength = 8192;
     session.replaceRange(0, 1, QStringLiteral("X"));
@@ -3345,7 +3434,7 @@ void EditorCoreTests::longSearchQueryAcrossThousandsOf100MiBFragmentsStaysBounde
 
 void EditorCoreTests::repeatedSearchesReuseSnapshotWithoutStaleResults()
 {
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
 
     session.findText(QStringLiteral("G54"));
@@ -3364,7 +3453,7 @@ void EditorCoreTests::repeatedSearchesReuseSnapshotWithoutStaleResults()
 void EditorCoreTests::searchResultsInvalidateAndRefreshAfterDocumentEdit()
 {
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    TestEditorSession session(&async);
     session.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
 
     session.findText(QStringLiteral("G54"));
@@ -3375,9 +3464,8 @@ void EditorCoreTests::searchResultsInvalidateAndRefreshAfterDocumentEdit()
     session.cursor()->selectRange(0, 0);
     session.insertText(QStringLiteral("N"));
     QCOMPARE(session.searchState()->totalMatchCount(), 0);
-    QVERIFY(!session.searchState()->isSearching());
+    QVERIFY(session.searchState()->isSearching());
 
-    QTest::qWait(220);
     QTRY_VERIFY_WITH_TIMEOUT(!session.isLoading(), 5000);
     QCOMPARE(session.searchState()->totalMatchCount(), 1);
     QCOMPARE(session.searchState()->currentMatch().offset, 1);
@@ -3387,7 +3475,7 @@ void EditorCoreTests::searchResultsInvalidateAndRefreshAfterDocumentEdit()
 void EditorCoreTests::rapid100MiBEditsDebounceSearchRefreshIntoOneTask()
 {
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    TestEditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
     session.findText(QStringLiteral("GGGG"));
@@ -3418,7 +3506,7 @@ void EditorCoreTests::rapid100MiBEditsDebounceSearchRefreshIntoOneTask()
 void EditorCoreTests::closingSearchStops100MiBRefreshAfterLaterEdits()
 {
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    TestEditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
     session.findText(QStringLiteral("GGGG"));
@@ -3445,7 +3533,7 @@ void EditorCoreTests::closingSearchStops100MiBRefreshAfterLaterEdits()
 void EditorCoreTests::closingSearchCancelsRunning100MiBTask()
 {
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    TestEditorSession session(&async);
     session.initialize(makeLargeChunkedDocument());
 
     const QString absentQuery(32 * 1024, QLatin1Char('Z'));
@@ -3462,6 +3550,55 @@ void EditorCoreTests::closingSearchCancelsRunning100MiBTask()
     QCOMPARE(async.submittedTaskCount(), 1);
 }
 
+void EditorCoreTests::currentFindTargetDestructionCancelsRunningTask()
+{
+    WorkspaceTaskManager tasks;
+    CurrentFindSession findSession(&tasks);
+    EditorSession* session = new EditorSession;
+    QVERIFY(session->initialize(makeLargeChunkedDocument()));
+    QVERIFY(findSession.bindTarget(session->findTargetForTests()));
+    QSignalSpy closeSpy(
+        &findSession,
+        &CurrentFindSession::closeRequested);
+
+    findSession.findText(QStringLiteral("ABSENT_SEARCH_TARGET"));
+    QVERIFY(findSession.isLoading());
+    delete session;
+
+    QVERIFY(!findSession.isActive());
+    QVERIFY(!findSession.isLoading());
+    QCOMPARE(findSession.searchResultCount(), 0);
+    QCOMPARE(closeSpy.count(), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!tasks.isBusy(), 5000);
+    QCOMPARE(findSession.searchResultCount(), 0);
+}
+
+void EditorCoreTests::currentFindTargetRebindIgnoresOldDocumentChanges()
+{
+    EditorSession first;
+    EditorSession second;
+    QVERIFY(first.initialize(makeDocument(QStringLiteral("G54\n"))));
+    QVERIFY(second.initialize(makeDocument(QStringLiteral("M30\n"))));
+    CurrentFindSession findSession(nullptr);
+
+    QVERIFY(findSession.bindTarget(first.findTargetForTests()));
+    findSession.findText(QStringLiteral("G54"));
+    QCOMPARE(findSession.searchResultCount(), 1);
+
+    QVERIFY(findSession.bindTarget(second.findTargetForTests()));
+    QCOMPARE(findSession.searchResultCount(), 0);
+    QVERIFY(findSession.query().isEmpty());
+    findSession.findText(QStringLiteral("M30"));
+    QCOMPARE(findSession.searchResultCount(), 1);
+    const int secondRevision = findSession.revision();
+
+    first.cursor()->setPosition(0);
+    first.insertText(QStringLiteral("N"));
+    QCOMPARE(findSession.searchResultCount(), 1);
+    QCOMPARE(findSession.revision(), secondRevision);
+    QCOMPARE(findSession.currentMatch().offset, 0);
+}
+
 void EditorCoreTests::searchStopsAtStoredMatchLimitAndDisablesReplaceAll()
 {
     QString text;
@@ -3470,7 +3607,7 @@ void EditorCoreTests::searchStopsAtStoredMatchLimitAndDisablesReplaceAll()
         text.append(QStringLiteral("G "));
     }
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeDocument(text));
     session.cursor()->setPosition(0);
     session.findText(QStringLiteral("G"));
@@ -3493,7 +3630,7 @@ void EditorCoreTests::searchCentersBoundedWindowAroundCursorAndReportsGlobalOrdi
         text.append(QStringLiteral("G "));
     }
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeDocument(text));
     session.cursor()->setPosition(3000);
     session.findText(QStringLiteral("G"));
@@ -3516,7 +3653,7 @@ void EditorCoreTests::limitedSearchFindNextAndReplaceContinuePastStoredMatches()
         text.append(QStringLiteral("G "));
     }
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeDocument(text));
     session.findText(QStringLiteral("G"));
 
@@ -3554,8 +3691,10 @@ void EditorCoreTests::limitedSearchFindNextAndReplaceContinuePastStoredMatches()
     session.replaceCurrent(QStringLiteral("G"), QStringLiteral("X"));
     QCOMPARE(session.document()->text(2000, 1), QStringLiteral("X"));
     QCOMPARE(session.searchState()->totalMatchCount(), 0);
-    QTest::qWait(220);
-    QCOMPARE(session.searchState()->totalMatchCount(), 1199);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.searchState()->totalMatchCount(),
+        1199,
+        5000);
     QCOMPARE(session.searchState()->currentOrdinal(), 1000);
     QCOMPARE(session.searchState()->currentMatch().offset, 2002);
     QVERIFY(!session.searchState()->hasCompleteMatchSet());
@@ -3569,7 +3708,7 @@ void EditorCoreTests::limitedSearchCanPageBackwardAcrossMultipleBatches()
         text.append(QStringLiteral("G "));
     }
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeDocument(text));
     session.findText(QStringLiteral("G"));
 
@@ -3626,7 +3765,7 @@ void EditorCoreTests::singleReplaceUpdatesComplete100MiBResultsWithoutRescan()
     }
 
     WorkspaceTaskManager async;
-    EditorSession session(&async);
+    TestEditorSession session(&async);
     session.initialize(std::move(loaded));
     session.findText(QStringLiteral("NEEDLE"));
     QTRY_VERIFY_WITH_TIMEOUT(!session.isLoading(), 5000);
@@ -3650,7 +3789,7 @@ void EditorCoreTests::singleReplaceUpdatesComplete100MiBResultsWithoutRescan()
 
 void EditorCoreTests::singleReplaceFallsBackWhenBoundaryCreatesMatch()
 {
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeDocument(QStringLiteral("abcc")));
     session.findText(QStringLiteral("abc"));
     QCOMPARE(session.searchState()->totalMatchCount(), 1);
@@ -3659,8 +3798,10 @@ void EditorCoreTests::singleReplaceFallsBackWhenBoundaryCreatesMatch()
 
     QCOMPARE(session.document()->allText(), QStringLiteral("abc"));
     QCOMPARE(session.searchState()->totalMatchCount(), 0);
-    QTest::qWait(220);
-    QCOMPARE(session.searchState()->totalMatchCount(), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.searchState()->totalMatchCount(),
+        1,
+        5000);
     QCOMPARE(session.searchState()->currentMatch().offset, 0);
 }
 
@@ -3672,7 +3813,7 @@ void EditorCoreTests::replaceAllStillWorksAtLimit()
         text.append(QStringLiteral("G "));
     }
 
-    EditorSession session;
+    TestEditorSession session;
     session.initialize(makeDocument(text));
     session.findText(QStringLiteral("G"));
 
@@ -3775,19 +3916,26 @@ void EditorCoreTests::workspaceLoadingTracks100MiBOpenAndSave()
     verifyElapsedBelow("workspace 100MiB middle paint", interactionTimer.elapsed(), 250);
     QVERIFY(hasNonBackgroundPixels(image));
 
-    session->findText(QStringLiteral("G01"));
-    QTRY_VERIFY_WITH_TIMEOUT(!session->isLoading(), 5000);
-    QVERIFY(session->searchState()->totalMatchCount() > 1000);
-    QCOMPARE(session->searchState()->cachedMatchCount(), 1000);
-    QVERIFY(!session->searchState()->hasCompleteMatchSet());
-    QVERIFY(session->replaceAllStatus().contains(QStringLiteral("单个替换")));
+    QVERIFY(workspace.beginFind());
+    CurrentFindSession* findSession =
+        qobject_cast<CurrentFindSession*>(
+            workspace.currentFindSessionObject());
+    QVERIFY(findSession);
+    findSession->findText(QStringLiteral("G01"));
+    QTRY_VERIFY_WITH_TIMEOUT(!findSession->isLoading(), 5000);
+    QVERIFY(findSession->totalMatchCount() > 1000);
+    QCOMPARE(findSession->cachedMatchCount(), 1000);
+    QVERIFY(!findSession->hasCompleteMatchSet());
+    QVERIFY(findSession->replaceAllStatus().contains(QStringLiteral("单个替换")));
 
     interactionTimer.restart();
-    session->replaceCurrent(QStringLiteral("G01"), QStringLiteral("G00"));
+    findSession->replaceCurrent(
+        QStringLiteral("G01"),
+        QStringLiteral("G00"));
     verifyElapsedBelow("workspace 100MiB limited single replace",
                        interactionTimer.elapsed(), 250);
     QCOMPARE(session->document()->text(0, 3), QStringLiteral("G00"));
-    session->endSearch();
+    findSession->end();
     QTRY_VERIFY_WITH_TIMEOUT(session->isEnabled(), 5000);
     session->undo();
     QCOMPARE(session->document()->text(0, 3), QStringLiteral("G01"));
@@ -4125,6 +4273,9 @@ int main(int argc, char** argv)
     }
     QGuiApplication application(argc, argv);
     QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/consola.ttf"));
+    if (qEnvironmentVariableIsSet("EDITOR_ARCHITECTURE_TESTS_ONLY")) {
+        return runArchitectureTests(argc, argv);
+    }
     EditorCoreTests coreTests;
     const int coreResult = QTest::qExec(&coreTests, argc, argv);
     char* architectureArguments[] = { argv[0] };

@@ -222,11 +222,9 @@ ApplicationWindow {
                 id: workspaceView
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                onFindRequested: function(session) {
-                    if (session === window.activeSession) {
-                        findDialog.session = session
+                onFindRequested: {
+                    if (editorWorkspace.beginFind())
                         findDialog.open()
-                    }
                 }
             }
 
@@ -238,13 +236,14 @@ ApplicationWindow {
 
     FindReplaceDialog {
         id: findDialog
+        findSession: editorWorkspace.currentFindSession
         parent: Overlay.overlay
         x: Math.max(82, (window.width - width) / 2)
         y: 36
     }
 
     onActiveSessionChanged: {
-        if (findDialog.visible && findDialog.session !== activeSession)
+        if (findDialog.visible)
             findDialog.close()
     }
 

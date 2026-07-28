@@ -5,7 +5,7 @@ import QtQuick.Layouts 1.15
 Item {
     id: root
     property var editActionsFactory
-    signal findRequested(var session)
+    signal findRequested()
 
     Label {
         anchors.centerIn: parent
@@ -40,7 +40,7 @@ Item {
 
                 onActivated: editorWorkspace.activeIndex = index
                 onCloseRequested: editorWorkspace.closeSession(index)
-                onFindRequested: root.findRequested(session)
+                onFindRequested: root.findRequested()
             }
         }
     }

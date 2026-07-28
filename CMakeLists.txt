@@ -30,7 +30,7 @@ set(CORE_SOURCES
     src/decorations/TextDecorationStore.cpp
     src/parsing/ParserService.cpp
     src/search/SearchEngine.cpp
-    src/search/SearchState.cpp
+    src/search/CurrentFindSession.cpp
 )
 
 set(CORE_HEADERS
@@ -57,7 +57,7 @@ set(CORE_HEADERS
     src/decorations/TextDecorationStore.h
     src/parsing/ParserService.h
     src/search/SearchEngine.h
-    src/search/SearchState.h
+    src/search/CurrentFindSession.h
 )
 
 add_executable(BigNCFileEditor

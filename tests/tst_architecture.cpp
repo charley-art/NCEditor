@@ -6,6 +6,7 @@
 #include "editing/EditorLimits.h"
 #include "editing/EditorError.h"
 #include "io/DocumentTransfer.h"
+#include "search/CurrentFindSession.h"
 #include "search/SearchEngine.h"
 #include "session/EditorSession.h"
 #include "tasks/WorkspaceTaskManager.h"
@@ -61,7 +62,8 @@ private slots:
     void sessionUsesOneExplicitEditCompletionPath();
     void cursorOwnsSelectionStateUsedByCommands();
     void searchEngineReturnsDetachedResult();
-    void sessionSubmitsSearchWithoutServiceLayer();
+    void currentFindSessionOwnsSearchOrchestration();
+    void findCoordinatorDoesNotDependOnEditorImplementation();
     void taskManagerHasNoBusinessAlgorithmDependencies();
     void documentIOIsSynchronousWorkerAlgorithm();
     void workspaceUsesSingleOperationState();
@@ -271,6 +273,7 @@ void ArchitectureTests::rendererHeaderHasNoBusinessDependencies()
     const QByteArray contents = header.readAll();
     const QList<QByteArray> forbidden = {
         "DocumentModel", "EditorCursor", "SearchState",
+        "CurrentFindSession", "FindTarget",
         "HighlightStore", "TextDecorationStore", "EditorSession",
         "EditorViewLayout", "TextDecoration", "SelectionRange"
     };
@@ -289,6 +292,7 @@ void ArchitectureTests::rendererPaintConsumesPreparedRenderFrame()
     const QByteArray contents = source.readAll();
     const QList<QByteArray> forbidden = {
         "DocumentModel", "EditorCursor", "SearchState",
+        "CurrentFindSession", "FindTarget",
         "TextDecorationStore", "TextDisplay",
         "new QTextLayout", "QTextLayout layout("
     };
@@ -315,6 +319,7 @@ void ArchitectureTests::renderFrameComposerOwnsSemanticConversion()
     const QByteArray contents = source.readAll();
     const QList<QByteArray> forbidden = {
         "DocumentModel", "EditorCursor", "SearchState",
+        "CurrentFindSession", "FindTarget",
         "TextDecorationStore", "EditorSession"
     };
     for (const QByteArray& name : forbidden) {
@@ -471,7 +476,9 @@ void ArchitectureTests::sessionUsesOneExplicitEditCompletionPath()
     QFile source(sourcePath);
     QVERIFY(source.open(QIODevice::ReadOnly));
     const QByteArray contents = source.readAll();
-    QVERIFY(!contents.contains("&DocumentModel::changed"));
+    QCOMPARE(contents.count("&DocumentModel::changed"), 1);
+    QVERIFY(contents.indexOf("&DocumentModel::changed")
+            < contents.indexOf("EditorSession::EditorSession"));
     QVERIFY(!contents.contains("executeCommand"));
     QVERIFY(!contents.contains("applyEditResult"));
     QVERIFY(!contents.contains("m_document->replace"));
@@ -498,33 +505,63 @@ void ArchitectureTests::searchEngineReturnsDetachedResult()
 {
     SearchRequest request;
     request.query = QStringLiteral("G01");
-    request.requestId = 42;
     request.snapshot.content =
         PersistentRope::fromText(QStringLiteral("G00 G01 G01")).snapshot();
     request.snapshot.revision = 7;
 
     const SearchResult result = SearchEngine::findAll(request);
 
-    QCOMPARE(result.requestId, 42);
     QCOMPARE(result.revision, 7);
     QCOMPARE(result.matches.size(), 2);
     QCOMPARE(result.matches.at(0).offset, 4);
     QCOMPARE(result.matches.at(1).offset, 8);
 }
 
-void ArchitectureTests::sessionSubmitsSearchWithoutServiceLayer()
+void ArchitectureTests::currentFindSessionOwnsSearchOrchestration()
 {
     WorkspaceTaskManager tasks;
-    EditorSession session(&tasks);
+    EditorSession session;
     session.initialize(makeLoadedDocument(QStringLiteral("G00 G01 G01")));
-    session.findText(QStringLiteral("G01"));
-    QTRY_VERIFY_WITH_TIMEOUT(!session.isLoading(), 5000);
-    QCOMPARE(session.searchResultCount(), 2);
+    CurrentFindSession findSession(&tasks);
+    QVERIFY(findSession.bindTarget(session.findTargetForTests()));
+
+    findSession.findText(QStringLiteral("G01"));
+    QTRY_VERIFY_WITH_TIMEOUT(!findSession.isLoading(), 5000);
+    QCOMPARE(findSession.searchResultCount(), 2);
 
     const QString headerPath = QFINDTESTDATA("../src/session/EditorSession.h");
     QFile header(headerPath);
     QVERIFY(header.open(QIODevice::ReadOnly));
-    QVERIFY(!header.readAll().contains("SearchService"));
+    const QByteArray contents = header.readAll();
+    QVERIFY(!contents.contains("SearchService"));
+    QVERIFY(!contents.contains("WorkspaceTaskManager"));
+    QVERIFY(!contents.contains("PendingSearch"));
+    QVERIFY(!contents.contains("findText("));
+}
+
+void ArchitectureTests::findCoordinatorDoesNotDependOnEditorImplementation()
+{
+    const QStringList paths = {
+        QFINDTESTDATA("../src/search/CurrentFindSession.h"),
+        QFINDTESTDATA("../src/search/CurrentFindSession.cpp")
+    };
+    const QList<QByteArray> forbidden = {
+        "EditorSession",
+        "DocumentModel",
+        "EditorCursor",
+        "EditorViewLayout",
+        "Renderer"
+    };
+
+    for (const QString& path : paths) {
+        QVERIFY2(!path.isEmpty(), "CurrentFindSession test data was not found");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray contents = file.readAll();
+        for (const QByteArray& name : forbidden) {
+            QVERIFY2(!contents.contains(name), name.constData());
+        }
+    }
 }
 
 void ArchitectureTests::taskManagerHasNoBusinessAlgorithmDependencies()

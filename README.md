@@ -3,15 +3,16 @@
 使用 Qt 5.15.1、QML 和 C++14 实现的大文件 NC 文本编辑器。
 
 当前架构以
-[editor_architecture_call_relationships_v18.md](editor_architecture_call_relationships_v18.md)
-为基准，V17 及更早版本作为历史设计记录保留。
+[editor_architecture_call_relationships_v19.md](editor_architecture_call_relationships_v19.md)
+为基准，V18 及更早版本作为历史设计记录保留。
 
 ## 架构
 
 - `EditorWorkspace` 管理最多四个 Session、活动窗口、内部剪贴板和文件动作。
 - `WorkspaceTaskManager` 统一执行加载、保存和搜索，当前最多运行一个耗时任务。
 - `EditorViewItem` 与 `EditorSession` 一一对应，只适配 Qt 输入和绘制入口。
-- `EditorSession` 协调 Cursor、布局、渲染、搜索和编辑，不直接修改 Rope。
+- `EditorSession` 协调 Cursor、布局、渲染和编辑，不直接修改 Rope。
+- `CurrentFindSession` 绑定抽象 `FindTarget`，独立管理当前查询、匹配窗口、导航和搜索任务。
 - `DocumentModel` 是文档聚合根，持有 `PersistentRope` 和 `UndoManager`。
 - `EditCommand` 只描述文本变化，真正修改由 `DocumentModel` 完成。
 - `DocumentIO` 和 `SearchEngine` 是同步、无状态的工作算法。

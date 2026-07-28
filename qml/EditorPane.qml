@@ -13,7 +13,7 @@ Rectangle {
 
     signal activated()
     signal closeRequested()
-    signal findRequested(var session)
+    signal findRequested()
 
     color: "#0f1623"
     border.color: active ? "#101724" : "#050914"
@@ -91,7 +91,7 @@ Rectangle {
         property bool enabled: !!root.sessionObject && root.sessionObject.enabled
         property bool checkable: false
         property bool checked: false
-        function trigger() { if (root.sessionObject) root.findRequested(root.sessionObject) }
+        function trigger() { if (root.sessionObject) root.findRequested() }
     }
     QtObject {
         id: closeMenuAction

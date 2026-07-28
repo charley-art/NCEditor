@@ -14,6 +14,7 @@
 #include <vector>
 
 class EditorSession;
+class CurrentFindSession;
 class EditorWorkspace : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int sessionCount READ sessionCount NOTIFY sessionCountChanged)
@@ -25,6 +26,7 @@ class EditorWorkspace : public QAbstractListModel {
     Q_PROPERTY(QString ioStatus READ ioStatus NOTIFY ioStateChanged)
     Q_PROPERTY(bool canCancelLoading READ canCancelLoading NOTIFY ioStateChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+    Q_PROPERTY(QObject* currentFindSession READ currentFindSessionObject CONSTANT)
 
 public:
     enum Role {
@@ -53,6 +55,7 @@ public:
     QString ioStatus() const;
     bool canCancelLoading() const;
     QString statusMessage() const;
+    QObject* currentFindSessionObject() const;
 
     Q_INVOKABLE void openFile(const QString& filePath);
     Q_INVOKABLE void openAdditionalFile(const QString& filePath);
@@ -69,6 +72,7 @@ public:
     Q_INVOKABLE void saveActiveSessionAs(const QString& filePath);
     Q_INVOKABLE void cancelFileOperation();
     Q_INVOKABLE QObject* sessionAt(int index) const;
+    Q_INVOKABLE bool beginFind();
 
 signals:
     void sessionCountChanged();
@@ -155,6 +159,7 @@ private:
 
     WorkspaceTaskManager m_taskManager;
     EditorClipboard m_clipboard;
+    std::unique_ptr<CurrentFindSession> m_currentFindSession;
     std::vector<std::unique_ptr<EditorSession>> m_sessions;
     std::unique_ptr<WorkspaceOperation> m_operation;
     QTimer m_statusTimer;
