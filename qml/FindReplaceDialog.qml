@@ -7,8 +7,10 @@ Popup {
     property QtObject findSession: null
     property alias queryText: queryField.text
     property alias replacementText: replacementField.text
+    property alias replaceMode: replaceCheck.checked
     property string submittedQuery: ""
     property int pendingCommand: 0
+    property bool resettingState: false
 
     readonly property int previousCommand: 1
     readonly property int nextCommand: 2
@@ -48,6 +50,17 @@ Popup {
             return
         }
         executeCommand(command)
+    }
+
+    function resetState() {
+        resettingState = true
+        searchDelay.stop()
+        pendingCommand = 0
+        submittedQuery = ""
+        queryField.text = ""
+        replacementField.text = ""
+        replaceCheck.checked = false
+        resettingState = false
     }
 
     modal: false
@@ -116,6 +129,8 @@ Popup {
                 maximumLength: root.findSession ? root.findSession.maximumSearchQueryLength : 65536
                 background: Rectangle { color: "#141d2d"; border.color: "#34435d"; radius: 3 }
                 onTextChanged: {
+                    if (root.resettingState)
+                        return
                     root.pendingCommand = 0
                     searchDelay.restart()
                 }
@@ -208,9 +223,7 @@ Popup {
     }
 
     onClosed: {
-        searchDelay.stop()
-        pendingCommand = 0
-        submittedQuery = ""
+        resetState()
         if (findSession)
             findSession.end()
     }

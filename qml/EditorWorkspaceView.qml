@@ -37,10 +37,16 @@ Item {
                 path: model.filePath
                 dirty: model.dirty
                 active: model.active
+                recentFilePaths: editorWorkspace.recentFilePaths
+                workspaceEnabled: editorWorkspace.enabled
 
                 onActivated: editorWorkspace.activeIndex = index
                 onCloseRequested: editorWorkspace.closeSession(index)
                 onFindRequested: root.findRequested()
+                onFileSwitchRequested: {
+                    editorWorkspace.switchSessionFile(
+                        index, filePath)
+                }
             }
         }
     }

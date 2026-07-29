@@ -10,10 +10,14 @@ Rectangle {
     property string path
     property bool dirty: false
     property bool active: false
+    property var recentFilePaths: []
+    property bool workspaceEnabled: true
+    readonly property real headerHeight: 40
 
     signal activated()
     signal closeRequested()
     signal findRequested()
+    signal fileSwitchRequested(string filePath)
 
     color: "#0f1623"
     border.color: active ? "#101724" : "#050914"
@@ -118,33 +122,19 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        Rectangle {
+        RecentFileComboBox {
+            id: recentFileSelector
             Layout.fillWidth: true
-            height: 28
-            color: "#151d2c"
-
-            MouseArea {
-                anchors.fill: parent
-                onClicked: {
-                    root.activated()
-                }
-            }
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 4
-                spacing: 8
-
-                Label {
-                    Layout.fillWidth: true
-                    text: (dirty ? "* " : "") + (path.length > 0 ? path : title)
-                    color: "#f0f4fb"
-                    elide: Text.ElideMiddle
-                    font.bold: active
-                    horizontalAlignment: Text.AlignHCenter
-                }
-
+            Layout.preferredHeight: root.headerHeight
+            currentFilePath: root.path
+            dirty: root.dirty
+            recentFilePaths: root.recentFilePaths
+            workspaceEnabled: root.workspaceEnabled
+            boundaryItem: root
+            onPaneActivated: root.activated()
+            onFileSelected: {
+                root.closeFloatingMenu()
+                root.fileSwitchRequested(filePath)
             }
         }
 
@@ -157,7 +147,9 @@ Rectangle {
             onActivated: {
                 root.activated()
             }
-            onLongPressed: root.openFloatingMenuAt(x, y + 28)
+            onLongPressed: root.openFloatingMenuAt(
+                               x,
+                               y + root.headerHeight)
         }
     }
 
@@ -165,7 +157,7 @@ Rectangle {
         id: verticalScrollBar
         orientation: Qt.Vertical
         anchors.top: parent.top
-        anchors.topMargin: 28
+        anchors.topMargin: root.headerHeight
         anchors.bottom: parent.bottom
         anchors.bottomMargin: horizontalScrollBar.visible ? horizontalScrollBar.height : 0
         anchors.right: parent.right
@@ -209,12 +201,16 @@ Rectangle {
         boundaryItem: root
         visible: false
         x: Math.max(0, (root.width - width) / 2)
-        y: Math.max(0, root.height - height - 28)
+        y: Math.max(
+               root.headerHeight,
+               root.height - height - root.headerHeight)
     }
 
     onActiveChanged: {
-        if (!active)
+        if (!active) {
             closeFloatingMenu()
+            recentFileSelector.closePopup()
+        }
     }
 
     Connections {
@@ -233,7 +229,9 @@ Rectangle {
         }
 
         var maxY = Math.max(0, root.height - floatingMenu.height)
-        var minY = maxY >= 28 ? 28 : 0
+        var minY = maxY >= root.headerHeight
+                   ? root.headerHeight
+                   : 0
         floatingMenu.x = Math.max(0, Math.min(candidateX, root.width - floatingMenu.width))
         floatingMenu.y = Math.max(minY, Math.min(candidateY, maxY))
         floatingMenu.visible = true
@@ -241,5 +239,7 @@ Rectangle {
 
     function closeFloatingMenu() {
         floatingMenu.visible = false
+        if (root.sessionObject)
+            root.sessionObject.multiSelectMode = false
     }
 }

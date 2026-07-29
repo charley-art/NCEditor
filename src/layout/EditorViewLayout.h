@@ -20,13 +20,18 @@ struct TextLayoutOptions {
     TextLayoutOptions();
 
     QFont font;
-    qreal minimumLineHeight = 20.0;
-    qreal verticalPadding = 4.0;
+    qreal minimumLineHeight = 30.0;
+    qreal verticalPadding = 0.0;
     qreal horizontalTrailingSpace = 24.0;
+    QSizeF lineIndicatorBoxSize = QSizeF(24.0, 24.0);
+    QSizeF lineIndicatorTriangleSize = QSizeF(12.0, 14.0);
+    qreal lineIndicatorSpacing = 4.0;
+    qreal gutterLeftPadding = 8.0;
+    qreal textLeftPadding = 4.0;
     int horizontalOverscanColumns = 2;
     int maximumCachedLineCount = 256;
     int maximumCachedQChars = 2 * 1024 * 1024;
-    int maximumShapedLineQChars = 65536;
+    int maximumShapedLineQChars = 1024;
 };
 
 struct PreparedLine {
@@ -36,10 +41,11 @@ struct PreparedLine {
     int firstColumn = 0;
     int layoutFirstColumn = 0;
     bool hasLineBreak = false;
-    bool ascii = true;
+    bool fixedAdvance = true;
     QString text;
     QString visibleText;
     QRectF numberRect;
+    QRectF lineIndicatorRect;
     QPointF textPosition;
     QPointF fullTextPosition;
     qreal width = 0.0;
@@ -48,7 +54,7 @@ struct PreparedLine {
 
 struct PreparedInlineText {
     QString text;
-    bool ascii = true;
+    bool fixedAdvance = true;
     qreal width = 0.0;
     qreal cursorAdvance = 0.0;
     std::shared_ptr<QTextLayout> textLayout;
@@ -149,6 +155,7 @@ private:
     const TextDocumentReader& m_document;
     TextLayoutOptions m_options;
     QFont m_font;
+    bool m_fixedPitch = false;
     qreal m_charWidth = 1.0;
     qreal m_lineHeight = 20.0;
     qreal m_scrollX = 0.0;

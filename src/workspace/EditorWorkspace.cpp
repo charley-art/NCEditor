@@ -5,6 +5,7 @@
 #include "search/CurrentFindSession.h"
 #include "session/EditorSession.h"
 
+#include <QDir>
 #include <QFileInfo>
 
 #include <algorithm>
@@ -203,6 +204,11 @@ QObject* EditorWorkspace::currentFindSessionObject() const
     return m_currentFindSession.get();
 }
 
+QStringList EditorWorkspace::recentFilePaths() const
+{
+    return m_recentFilePaths;
+}
+
 void EditorWorkspace::openFile(const QString& filePath)
 {
     if (filePath.isEmpty()) {
@@ -245,6 +251,51 @@ void EditorWorkspace::openAdditionalFile(
         return;
     }
     beginLoad(filePath, nullptr);
+}
+
+void EditorWorkspace::switchSessionFile(
+    int sessionIndex,
+    const QString& filePath)
+{
+    if (filePath.isEmpty()) {
+        emit errorOccurred(EditorErrorCode::NoFileSelected);
+        return;
+    }
+    if (rejectIfBusy()) {
+        return;
+    }
+    if (sessionIndex < 0
+        || sessionIndex >= static_cast<int>(m_sessions.size())) {
+        emit errorOccurred(EditorErrorCode::TargetSessionMissing);
+        return;
+    }
+
+    const QString normalizedPath =
+        normalizeFilePath(filePath);
+    if (normalizedPath.isEmpty()) {
+        emit errorOccurred(EditorErrorCode::InvalidFilePath);
+        return;
+    }
+
+    const int existingIndex =
+        indexOfSessionByFilePath(normalizedPath);
+    if (existingIndex >= 0) {
+        setActiveIndex(existingIndex);
+        return;
+    }
+
+    setActiveIndex(sessionIndex);
+    EditorSession* target = m_sessions[sessionIndex].get();
+    if (sameFilePath(target->filePath(), normalizedPath)) {
+        return;
+    }
+    if (!canLoadFile(normalizedPath, target, false)) {
+        return;
+    }
+    requestWorkspaceOperation(
+        WorkspaceOperationType::ReplaceWithFile,
+        target,
+        normalizedPath);
 }
 
 void EditorWorkspace::createNewDocument()
@@ -307,18 +358,27 @@ void EditorWorkspace::savePendingSessionAction()
               m_operation->type);
 }
 
-void EditorWorkspace::savePendingSessionActionAs(
+bool EditorWorkspace::savePendingSessionActionAs(
     const QString& filePath)
 {
     if (rejectIfBusy()) {
-        return;
+        return false;
     }
     if (!m_operation
         || m_operation->stage
             != WorkspaceOperation::Stage::AwaitingConfirmation
         || !m_operation->session
         || filePath.isEmpty()) {
-        return;
+        return false;
+    }
+    if (m_operation->type
+            == WorkspaceOperationType::ReplaceWithFile
+        && sameFilePath(
+            filePath,
+            m_operation->requestedFilePath)) {
+        emit errorOccurred(
+            EditorErrorCode::SavePathConflictsWithTarget);
+        return false;
     }
     const int index = indexOfSession(
         m_operation->session.data());
@@ -326,9 +386,9 @@ void EditorWorkspace::savePendingSessionActionAs(
             index,
             filePath,
             m_operation->type)) {
-        clearWorkspaceOperation();
-        return;
+        return false;
     }
+    return true;
 }
 
 void EditorWorkspace::discardPendingSessionAction()
@@ -570,16 +630,16 @@ void EditorWorkspace::connectSession(EditorSession* session)
     connect(rawSession, &EditorSession::errorOccurred, this, &EditorWorkspace::errorOccurred);
 }
 
-void EditorWorkspace::appendSession(LoadedDocument loaded)
+bool EditorWorkspace::appendSession(LoadedDocument loaded)
 {
     if (static_cast<int>(m_sessions.size()) >= MaxSessionCount) {
         emit errorOccurred(EditorErrorCode::SessionLimitReached);
-        return;
+        return false;
     }
     std::unique_ptr<EditorSession> session =
         createSession(std::move(loaded));
     if (!session) {
-        return;
+        return false;
     }
 
     const int row = static_cast<int>(m_sessions.size());
@@ -588,6 +648,7 @@ void EditorWorkspace::appendSession(LoadedDocument loaded)
     endInsertRows();
     emit sessionCountChanged();
     setActiveIndex(row);
+    return true;
 }
 
 bool EditorWorkspace::replaceSession(
@@ -705,7 +766,10 @@ void EditorWorkspace::requestWorkspaceOperation(
     m_operation->session = session;
     m_operation->requestedFilePath = filePath;
 
-    if (!session->isDirty()) {
+    const bool replacingUntitled =
+        type == WorkspaceOperationType::ReplaceWithFile
+        && session->filePath().isEmpty();
+    if (!session->isDirty() && !replacingUntitled) {
         executeWorkspaceOperation();
         return;
     }
@@ -852,6 +916,93 @@ int EditorWorkspace::indexOfSession(EditorSession* session) const
     return -1;
 }
 
+int EditorWorkspace::indexOfSessionByFilePath(
+    const QString& filePath) const
+{
+    for (int i = 0; i < static_cast<int>(m_sessions.size()); ++i) {
+        if (sameFilePath(
+                m_sessions[i]->filePath(),
+                filePath)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+QString EditorWorkspace::normalizeFilePath(
+    const QString& filePath) const
+{
+    if (filePath.trimmed().isEmpty()) {
+        return QString();
+    }
+    const QFileInfo info(filePath);
+    QString normalized = info.canonicalFilePath();
+    if (normalized.isEmpty()) {
+        normalized = info.absoluteFilePath();
+    }
+    return QDir::cleanPath(
+        QDir::fromNativeSeparators(normalized));
+}
+
+bool EditorWorkspace::sameFilePath(
+    const QString& left,
+    const QString& right) const
+{
+    if (left.isEmpty() || right.isEmpty()) {
+        return false;
+    }
+    return QString::compare(
+               normalizeFilePath(left),
+               normalizeFilePath(right),
+               Qt::CaseInsensitive)
+        == 0;
+}
+
+void EditorWorkspace::recordRecentFile(
+    const QString& filePath)
+{
+    const QString normalized =
+        normalizeFilePath(filePath);
+    if (normalized.isEmpty()) {
+        return;
+    }
+
+    QStringList updated;
+    updated.reserve(MaxRecentFileCount);
+    updated.append(normalized);
+    for (const QString& existing : m_recentFilePaths) {
+        if (sameFilePath(existing, normalized)) {
+            continue;
+        }
+        updated.append(existing);
+        if (updated.size() >= MaxRecentFileCount) {
+            break;
+        }
+    }
+    if (updated == m_recentFilePaths) {
+        return;
+    }
+    m_recentFilePaths = updated;
+    emit recentFilePathsChanged();
+}
+
+void EditorWorkspace::removeRecentFile(
+    const QString& filePath)
+{
+    QStringList updated;
+    updated.reserve(m_recentFilePaths.size());
+    for (const QString& existing : m_recentFilePaths) {
+        if (!sameFilePath(existing, filePath)) {
+            updated.append(existing);
+        }
+    }
+    if (updated == m_recentFilePaths) {
+        return;
+    }
+    m_recentFilePaths = updated;
+    emit recentFilePathsChanged();
+}
+
 void EditorWorkspace::handleLoadFinished(int operationId, const LoadResult& result)
 {
     if (!m_operation
@@ -875,10 +1026,14 @@ void EditorWorkspace::handleLoadFinished(int operationId, const LoadResult& resu
     }
 
     if (!result.success) {
+        if (!QFileInfo(completed->taskFilePath).exists()) {
+            removeRecentFile(completed->taskFilePath);
+        }
         emit errorOccurred(result.error);
         return;
     }
 
+    bool attached = false;
     if (completed->type
         == WorkspaceOperationType::ReplaceWithFile) {
         if (!replacementTarget
@@ -886,12 +1041,16 @@ void EditorWorkspace::handleLoadFinished(int operationId, const LoadResult& resu
             emit errorOccurred(EditorErrorCode::TargetSessionMissing);
             return;
         }
-        replaceSession(
+        attached = replaceSession(
             replacementTarget,
             LoadedDocument(result.document));
-        return;
+    } else {
+        attached = appendSession(
+            LoadedDocument(result.document));
     }
-    appendSession(LoadedDocument(result.document));
+    if (attached) {
+        recordRecentFile(result.document.filePath);
+    }
 }
 
 void EditorWorkspace::handleSaveFinished(int operationId, const SaveResult& result)
@@ -922,6 +1081,11 @@ void EditorWorkspace::handleSaveFinished(int operationId, const SaveResult& resu
         return;
     }
 
+    const bool savedAs =
+        targetSession
+        && !sameFilePath(
+            targetSession->filePath(),
+            result.filePath);
     const int row = indexOfSession(targetSession);
     bool savedCurrentContent = false;
     if (row >= 0
@@ -933,6 +1097,9 @@ void EditorWorkspace::handleSaveFinished(int operationId, const SaveResult& resu
         savedCurrentContent =
             result.savedContentStateId
             == targetSession->document()->contentStateId();
+        if (savedAs) {
+            recordRecentFile(result.filePath);
+        }
     }
 
     if (!continuePendingAction) {

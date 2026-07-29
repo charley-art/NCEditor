@@ -15,6 +15,7 @@ enum class EditorErrorCode {
     PendingConfirmationExists,
     TargetSessionMissing,
     DocumentChangedDuringSave,
+    SavePathConflictsWithTarget,
     FileOpenFailed,
     FileReadFailed,
     FileWriteFailed,

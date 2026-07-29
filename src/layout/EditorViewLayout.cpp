@@ -2,6 +2,7 @@
 
 #include "document/TextDocumentReader.h"
 
+#include <QFontInfo>
 #include <QFontMetricsF>
 #include <QTextLayout>
 #include <QTextOption>
@@ -29,7 +30,7 @@ QTextLine createTextLine(QTextLayout& layout)
 qreal preparedLineAdvance(const PreparedLine& line, int column)
 {
     column = std::max(0, std::min(column, line.lineLength));
-    if (line.ascii || !line.textLayout) {
+    if (line.fixedAdvance || !line.textLayout) {
         return column;
     }
     const QTextLine textLine = line.textLayout->lineAt(0);
@@ -46,7 +47,7 @@ qreal viewXForColumn(const PreparedLine& line,
                      int column,
                      qreal charWidth)
 {
-    if (line.ascii || !line.textLayout) {
+    if (line.fixedAdvance || !line.textLayout) {
         return line.fullTextPosition.x()
             + (column - line.layoutFirstColumn) * charWidth;
     }
@@ -58,7 +59,7 @@ int preparedLineColumnAtX(const PreparedLine& line,
                           qreal viewX,
                           qreal charWidth)
 {
-    if (line.ascii || !line.textLayout) {
+    if (line.fixedAdvance || !line.textLayout) {
         const qreal localX = viewX - line.fullTextPosition.x();
         return std::max(0, std::min(
             line.lineLength,
@@ -79,10 +80,13 @@ int preparedLineColumnAtX(const PreparedLine& line,
 }
 
 TextLayoutOptions::TextLayoutOptions()
-    : font(QStringLiteral("Consolas"))
+    : font(QStringLiteral("Open Sans"))
 {
-    font.setStyleHint(QFont::Monospace);
-    font.setPointSize(10);
+    font.setStyleHint(QFont::SansSerif);
+    font.setPixelSize(18);
+    font.setWeight(QFont::Normal);
+    font.setStyle(QFont::StyleNormal);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
 }
 
 struct EditorViewLayout::CachedLine {
@@ -90,7 +94,7 @@ struct EditorViewLayout::CachedLine {
     int lineStartOffset = 0;
     int lineLength = 0;
     bool hasLineBreak = false;
-    bool ascii = true;
+    bool fixedAdvance = true;
     QString text;
     qreal width = 0.0;
     std::shared_ptr<QTextLayout> textLayout;
@@ -234,6 +238,7 @@ EditorViewLayout::EditorViewLayout(
     , m_options(options)
     , m_font(options.font)
 {
+    m_fixedPitch = QFontInfo(m_font).fixedPitch();
     const QFontMetricsF metrics(m_font);
     m_charWidth = std::max<qreal>(
         1.0, metrics.horizontalAdvance(QLatin1Char('M')));
@@ -255,7 +260,14 @@ qreal EditorViewLayout::gutterWidth() const
 {
     const int digits =
         QString::number(std::max(1, m_document.lineCount())).length();
-    return 30.0 + digits * m_charWidth;
+    const QFontMetricsF metrics(m_font);
+    const qreal numberWidth = metrics.horizontalAdvance(
+        QString(digits, QLatin1Char('9')));
+    return m_options.gutterLeftPadding
+        + numberWidth
+        + m_options.lineIndicatorSpacing
+        + m_options.lineIndicatorBoxSize.width()
+        + m_options.textLeftPadding;
 }
 
 std::shared_ptr<EditorViewLayout::CachedLine>
@@ -281,8 +293,9 @@ EditorViewLayout::cachedLine(int line) const
         <= m_options.maximumShapedLineQChars) {
         cached->text = m_document.text(
             cached->lineStartOffset, cached->lineLength);
-        cached->ascii = isAsciiText(cached->text);
-        if (cached->ascii) {
+        cached->fixedAdvance =
+            m_fixedPitch && isAsciiText(cached->text);
+        if (cached->fixedAdvance) {
             cached->width = cached->lineLength * m_charWidth;
         } else {
             cached->textLayout.reset(
@@ -295,7 +308,7 @@ EditorViewLayout::cachedLine(int line) const
                       cached->text);
         }
     } else {
-        cached->ascii = true;
+        cached->fixedAdvance = m_fixedPitch;
         cached->width = cached->lineLength * m_charWidth;
     }
 
@@ -346,7 +359,7 @@ qreal EditorViewLayout::advanceToColumn(
     int column) const
 {
     column = std::max(0, std::min(column, line->lineLength));
-    if (line->ascii || !line->textLayout) {
+    if (line->fixedAdvance || !line->textLayout) {
         return column * m_charWidth;
     }
     const QTextLine textLine = line->textLayout->lineAt(0);
@@ -363,7 +376,7 @@ int EditorViewLayout::columnAtX(
     if (line->lineLength <= 0 || x <= 0.0) {
         return 0;
     }
-    if (line->ascii || !line->textLayout) {
+    if (line->fixedAdvance || !line->textLayout) {
         return std::max(0, std::min(
             line->lineLength,
             static_cast<int>(std::round(x / m_charWidth))));
@@ -382,10 +395,11 @@ PreparedInlineText EditorViewLayout::prepareInlineText(
 {
     PreparedInlineText prepared;
     prepared.text = text;
-    prepared.ascii = isAsciiText(text);
+    prepared.fixedAdvance =
+        m_fixedPitch && isAsciiText(text);
     cursorPosition = std::max(
         0, std::min(cursorPosition, text.length()));
-    if (prepared.ascii) {
+    if (prepared.fixedAdvance) {
         prepared.width = text.length() * m_charWidth;
         prepared.cursorAdvance = cursorPosition * m_charWidth;
         return prepared;
@@ -438,7 +452,7 @@ EditorLayoutSnapshot EditorViewLayout::prepareLayout(
         line.lineStartOffset = source->lineStartOffset;
         line.lineLength = source->lineLength;
         line.hasLineBreak = source->hasLineBreak;
-        line.ascii = source->ascii;
+        line.fixedAdvance = source->fixedAdvance;
         line.text = source->text;
         line.width = source->width;
         line.textLayout = source->textLayout;
@@ -468,10 +482,12 @@ EditorLayoutSnapshot EditorViewLayout::prepareLayout(
             line.visibleText = m_document.text(
                 source->lineStartOffset + line.firstColumn,
                 take);
-            line.ascii = isAsciiText(line.visibleText);
+            line.fixedAdvance =
+                m_fixedPitch
+                && isAsciiText(line.visibleText);
             line.text = line.visibleText;
             line.layoutFirstColumn = line.firstColumn;
-            if (!line.ascii) {
+            if (!line.fixedAdvance) {
                 line.textLayout.reset(
                     new QTextLayout(line.visibleText, m_font));
                 const QTextLine shaped =
@@ -487,11 +503,28 @@ EditorLayoutSnapshot EditorViewLayout::prepareLayout(
         }
 
         const qreal y = lineNumber * m_lineHeight - m_scrollY;
+        const qreal indicatorX =
+            snapshot.gutterWidth
+            - m_options.textLeftPadding
+            - m_options.lineIndicatorBoxSize.width();
+        const qreal indicatorY =
+            y + (m_lineHeight
+                    - m_options.lineIndicatorBoxSize.height())
+                / 2.0;
         line.numberRect = QRectF(
-            0.0,
+            m_options.gutterLeftPadding,
             y,
-            snapshot.gutterWidth - 10.0,
+            std::max<qreal>(
+                0.0,
+                indicatorX
+                    - m_options.lineIndicatorSpacing
+                    - m_options.gutterLeftPadding),
             m_lineHeight);
+        line.lineIndicatorRect = QRectF(
+            indicatorX,
+            indicatorY,
+            m_options.lineIndicatorBoxSize.width(),
+            m_options.lineIndicatorBoxSize.height());
         const qreal verticalOffset =
             (m_lineHeight - metrics.height()) / 2.0;
         if (line.layoutFirstColumn == 0) {

@@ -127,6 +127,26 @@ RenderFrame composeRenderFrame(
             cursorLine->numberRect.y(),
             layout.viewportSize.width(),
             layout.lineHeight);
+        frame.currentLineIndicatorRect =
+            cursorLine->lineIndicatorRect;
+        const QSizeF triangleSize =
+            config.layout.lineIndicatorTriangleSize;
+        const QPointF center =
+            frame.currentLineIndicatorRect.center();
+        const qreal halfWidth =
+            triangleSize.width() / 2.0;
+        const qreal halfHeight =
+            triangleSize.height() / 2.0;
+        frame.currentLineIndicator
+            << QPointF(
+                   center.x() - halfWidth,
+                   center.y() - halfHeight)
+            << QPointF(
+                   center.x() + halfWidth,
+                   center.y())
+            << QPointF(
+                   center.x() - halfWidth,
+                   center.y() + halfHeight);
     }
     frame.cursorRect = layout.cursorRect(state.cursorOffset);
     frame.selectionRects = layout.rectsForRange(state.selection);
@@ -136,10 +156,10 @@ RenderFrame composeRenderFrame(
         RenderLine line;
         line.lineNumber = prepared.lineNumber + 1;
         line.numberRect = prepared.numberRect;
-        line.ascii = prepared.ascii;
+        line.fixedAdvance = prepared.fixedAdvance;
         line.layoutFirstColumn = prepared.layoutFirstColumn;
         line.layoutPosition = prepared.fullTextPosition;
-        if (prepared.ascii) {
+        if (prepared.fixedAdvance) {
             line.text = prepared.visibleText;
             line.textPosition = prepared.textPosition;
         } else {
@@ -148,7 +168,7 @@ RenderFrame composeRenderFrame(
         }
 
         const int textStart = prepared.lineStartOffset
-            + (prepared.ascii
+            + (prepared.fixedAdvance
                    ? prepared.firstColumn
                    : prepared.layoutFirstColumn);
         const int textEnd = textStart + line.text.length();
@@ -178,7 +198,7 @@ RenderFrame composeRenderFrame(
                const RenderFormatRange& right) {
                 return left.start < right.start;
             });
-        if (!line.ascii) {
+        if (!line.fixedAdvance) {
             line.glyphRuns = prepareGlyphRuns(
                 prepared.textLayout,
                 line.formats,
@@ -210,8 +230,9 @@ RenderFrame composeRenderFrame(
     if (!layout.preedit.text.isEmpty()) {
         const QRectF base = layout.cursorRect(state.cursorOffset);
         frame.preedit.text = layout.preedit.text;
-        frame.preedit.ascii = layout.preedit.ascii;
-        if (!layout.preedit.ascii) {
+        frame.preedit.fixedAdvance =
+            layout.preedit.fixedAdvance;
+        if (!layout.preedit.fixedAdvance) {
             frame.preedit.glyphRuns = prepareGlyphRuns(
                 layout.preedit.textLayout,
                 QVector<RenderFormatRange>(),

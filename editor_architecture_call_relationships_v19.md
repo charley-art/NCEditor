@@ -311,7 +311,29 @@ void Renderer::paint(QPainter&, const RenderFrame&) const;
 状态栏。生产源码不得使用 `Q_ASSERT`、`qFatal`、`Q_UNREACHABLE`、
 `std::abort` 或 `std::terminate` 维护运行时不变量。
 
-## 12. 固定限制
+## 12. 最近文件与窗口切换
+
+`EditorWorkspace` 持有运行期共享的 `recentFilePaths`，最多记录五个成功打开或
+另存为的规范化文件路径，不做跨进程持久化。`EditorSession` 不保存最近文件状态，
+QML 下拉列表也不直接执行文件 IO。
+
+```text
+RecentFileComboBox::fileSelected(path)
+  -> EditorWorkspace::switchSessionFile(index, path)
+  -> 已在其他窗口打开：setActiveIndex(existingIndex)
+  -> 当前窗口需要替换：requestWorkspaceOperation(ReplaceWithFile)
+  -> 脏文档或未命名文档：保存 / 放弃 / 取消
+  -> WorkspaceTaskManager::submit<LoadResult>()
+  -> DocumentIO::loadFile()
+  -> EditorWorkspace::handleLoadFinished()
+  -> replaceSession()
+  -> recordRecentFile()
+```
+
+旧 Session 只在目标文件成功加载并创建新 Session 后销毁。保存、加载失败或取消时，
+旧文档、Cursor、Undo 历史和脏状态保持不变。另存为路径不得覆盖本次切换的目标文件。
+
+## 13. 固定限制
 
 - C++14、Qt 5.15.1。
 - 原始文件最大 100 MiB。
@@ -328,7 +350,7 @@ void Renderer::paint(QPainter&, const RenderFrame&) const;
 ParserService 和语法装饰结构继续保留，但当前不接入活动渲染链路。NC
 解析、多光标和同一文档多窗口共享不属于当前阶段。
 
-## 13. 架构验证
+## 14. 架构验证
 
 架构测试固定检查：
 

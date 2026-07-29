@@ -24,6 +24,7 @@
 #include <QFile>
 #include <QFontMetricsF>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QInputMethodQueryEvent>
@@ -367,8 +368,10 @@ private slots:
     void editorCursorOwnsMovementSelectionAndPreferredColumn();
     void editorCursorClampsExternalPositionsToDocument();
     void floatingActionMenuStaysInsideShrinkingPane();
+    void recentFileComboBoxModelsAndBounds();
     void normalizedScrollBarMapsBottomToFullRange();
     void findDialogQueuesActionsUntilSearchCompletes();
+    void editorStyleUsesConfiguredFontAndLineIndicator();
     void scrollSummaryTracksCursorLineIndependentlyOfViewport();
     void nonAsciiTextUsesFontLayoutForGeometryAndHitTesting();
     void layoutSnapshotMapsAsciiChineseAndPreedit();
@@ -383,6 +386,7 @@ private slots:
     void editorErrorUtilMapsStableMessages();
     void consecutiveTypingUsesBoundedRopeLeaves();
     void sessionUndoRedoPropertiesTrackHistoryBranches();
+    void disabledSessionCanExitMultiSelectMode();
     void documentLengthLimitAcceptsExactBoundary();
     void documentGrowthLimitRejectsAllGrowthPaths();
     void documentGrowthLimitAllowsNonGrowingEditsAndHistory();
@@ -475,6 +479,8 @@ private slots:
     void workspaceOpenAdditionalAppendsUpToLimit();
     void workspaceDirtyCloseRequiresExplicitDecision();
     void workspaceSaveAndCloseHonorsSavedRevision();
+    void workspaceRecentFilesStayBoundedAndSaveAsAdds();
+    void workspaceSwitchFileHandlesUntitledAndExistingWindow();
 };
 
 void EditorCoreTests::persistentRopeSupportsEditingAndLineMapping()
@@ -735,6 +741,139 @@ void EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane()
     QVERIFY(menu->y() >= 0.0 && menu->y() + menu->height() <= boundary.height());
 }
 
+void EditorCoreTests::recentFileComboBoxModelsAndBounds()
+{
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/RecentFileComboBox.qml");
+    QVERIFY2(QFile::exists(qmlPath), qPrintable(qmlPath));
+
+    QQmlEngine engine;
+    QStringList qmlWarnings;
+    connect(
+        &engine,
+        &QQmlEngine::warnings,
+        this,
+        [&](const QList<QQmlError>& warnings) {
+            for (const QQmlError& warning : warnings) {
+                qmlWarnings.append(warning.toString());
+            }
+        });
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+
+    auto* combo = qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(combo);
+
+    QQuickWindow window;
+    window.setGeometry(0, 0, 340, 150);
+    window.setOpacity(0.01);
+    QQuickItem boundary(window.contentItem());
+    boundary.setX(10.0);
+    boundary.setY(5.0);
+    boundary.setWidth(300.0);
+    boundary.setHeight(110.0);
+    combo->setParentItem(&boundary);
+    combo->setWidth(300.0);
+    combo->setHeight(40.0);
+    QVERIFY(combo->setProperty(
+        "boundaryItem",
+        QVariant::fromValue(&boundary)));
+
+    const QStringList paths = {
+        QStringLiteral("C:/NC/recent-1.nc"),
+        QStringLiteral("C:/NC/recent-2.nc"),
+        QStringLiteral("C:/NC/recent-3.nc"),
+        QStringLiteral("C:/NC/recent-4.nc"),
+        QStringLiteral("C:/NC/recent-5.nc")
+    };
+    QVERIFY(combo->setProperty(
+        "recentFilePaths", paths));
+    QCoreApplication::processEvents();
+    QCOMPARE(
+        combo->property("defaultBackgroundColor").value<QColor>(),
+        QColor(QStringLiteral("#171E2E")));
+    QCOMPARE(
+        combo->property("focusBackgroundColor").value<QColor>(),
+        QColor(QStringLiteral("#2E3A54")));
+    QCOMPARE(
+        combo->property("activeBorderColor").value<QColor>(),
+        QColor(QStringLiteral("#43C997")));
+    QCOMPARE(
+        combo->property("currentItemColor").value<QColor>(),
+        QColor(QStringLiteral("#18855E")));
+    QCOMPARE(
+        combo->property("textColor").value<QColor>(),
+        QColor(QStringLiteral("#FFFFFF")));
+    QCOMPARE(combo->property("count").toInt(), 6);
+    QCOMPARE(combo->property("currentIndex").toInt(), 0);
+    QCOMPARE(
+        combo->property("displayText").toString(),
+        QString::fromUtf8(
+            "\xE6\x96\xB0\xE6\x96\x87\xE4\xBB\xB6"));
+
+    QVERIFY(combo->setProperty(
+        "currentFilePath", paths.at(1)));
+    QVERIFY(combo->setProperty("dirty", true));
+    QCoreApplication::processEvents();
+    QCOMPARE(combo->property("count").toInt(), 5);
+    QCOMPARE(combo->property("currentIndex").toInt(), 1);
+    QCOMPARE(
+        combo->property("displayText").toString(),
+        QStringLiteral("* ") + paths.at(1));
+
+    QSignalSpy selectedSpy(
+        object.get(),
+        SIGNAL(fileSelected(QString)));
+    QVERIFY(object->setProperty("currentIndex", 2));
+    QVERIFY(QMetaObject::invokeMethod(
+        object.get(),
+        "activated",
+        Q_ARG(int, 2)));
+    QCOMPARE(selectedSpy.count(), 1);
+    QCOMPARE(
+        selectedSpy.at(0).at(0).toString(),
+        paths.at(2));
+
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
+    QObject* popup =
+        combo->property("popup").value<QObject*>();
+    QVERIFY(popup);
+    QVERIFY(QMetaObject::invokeMethod(popup, "open"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        popup->property("visible").toBool(),
+        1000);
+    QVERIFY(popup->property("x").toReal() >= 0.0);
+    QVERIFY(popup->property("y").toReal() >= combo->height());
+    QVERIFY(
+        popup->property("x").toReal()
+            + popup->property("width").toReal()
+        <= boundary.width());
+    QVERIFY(
+        popup->property("y").toReal()
+            + popup->property("height").toReal()
+        <= boundary.height());
+
+    boundary.setHeight(70.0);
+    QCoreApplication::processEvents();
+    QVERIFY(
+        popup->property("y").toReal()
+            + popup->property("height").toReal()
+        <= boundary.height());
+
+    QVERIFY(combo->setProperty(
+        "workspaceEnabled", false));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !popup->property("visible").toBool(),
+        1000);
+    window.hide();
+    QVERIFY2(
+        qmlWarnings.isEmpty(),
+        qPrintable(qmlWarnings.join(QLatin1Char('\n'))));
+}
+
 void EditorCoreTests::normalizedScrollBarMapsBottomToFullRange()
 {
     const QString qmlPath =
@@ -827,7 +966,115 @@ void EditorCoreTests::findDialogQueuesActionsUntilSearchCompletes()
         session.document()->allText(),
         QStringLiteral("s a X"),
         5000);
-    find->end();
+
+    QVERIFY(object->setProperty(
+        "queryText", QStringLiteral("pending")));
+    QVERIFY(object->setProperty(
+        "replacementText", QStringLiteral("replacement")));
+    QVERIFY(object->setProperty("replaceMode", true));
+    QVERIFY(object->setProperty("pendingCommand", 4));
+    QVERIFY(object->setProperty(
+        "submittedQuery", QStringLiteral("stale")));
+    QVERIFY(QMetaObject::invokeMethod(
+        object.get(), "closed"));
+    QCOMPARE(
+        object->property("queryText").toString(),
+        QString());
+    QCOMPARE(
+        object->property("replacementText").toString(),
+        QString());
+    QVERIFY(!object->property("replaceMode").toBool());
+    QCOMPARE(object->property("pendingCommand").toInt(), 0);
+    QCOMPARE(
+        object->property("submittedQuery").toString(),
+        QString());
+    QVERIFY(!find->isActive());
+    QCoreApplication::processEvents();
+    QVERIFY2(
+        qmlWarnings.isEmpty(),
+        qPrintable(qmlWarnings.join(QLatin1Char('\n'))));
+}
+
+void EditorCoreTests::editorStyleUsesConfiguredFontAndLineIndicator()
+{
+    EditorSession session;
+    QVERIFY(session.initialize(
+        makeDocument(QStringLiteral("G54\nM30\n"))));
+    session.viewLayoutForTests()->setViewportSize(
+        QSizeF(360.0, 90.0));
+    session.updateVisibleRange();
+
+    const QFont font = session.editorFont();
+    QCOMPARE(font.pixelSize(), 18);
+    QCOMPARE(font.weight(), static_cast<int>(QFont::Normal));
+    QCOMPARE(font.letterSpacing(), 0.0);
+    QVERIFY(
+        QFontInfo(font).family().contains(
+            QStringLiteral("Open Sans"),
+            Qt::CaseInsensitive));
+    QCOMPARE(
+        session.viewLayoutForTests()->lineHeight(),
+        30.0);
+
+    const qreal gutter =
+        session.viewLayoutForTests()->gutterWidth();
+    session.setCursorFromPoint(
+        QPointF(gutter + 8.0, 35.0),
+        false);
+    QCOMPARE(session.cursor()->line(), 1);
+
+    const RenderFrame frame = session.buildRenderFrame(
+        QRectF(0.0, 0.0, 360.0, 90.0),
+        1.0);
+    QCOMPARE(
+        frame.theme.text,
+        QColor(QStringLiteral("#FFFFFF")));
+    QCOMPARE(
+        frame.theme.currentLine,
+        QColor(QStringLiteral("#00472E")));
+    QCOMPARE(
+        frame.theme.lineIndicator,
+        QColor(QStringLiteral("#FFFFFF")));
+    QCOMPARE(
+        frame.theme.selection,
+        QColor(QStringLiteral("#00472E")));
+    QCOMPARE(
+        frame.theme.search,
+        QColor(QStringLiteral("#457ECE")));
+    QCOMPARE(
+        frame.theme.currentSearch,
+        QColor(QStringLiteral("#457ECE")));
+    QCOMPARE(
+        frame.theme.currentSearchBorder,
+        QColor(QStringLiteral("#457ECE")));
+    QCOMPARE(frame.currentLineRect.y(), 30.0);
+    QCOMPARE(frame.currentLineRect.height(), 30.0);
+    QCOMPARE(
+        frame.currentLineIndicatorRect.size(),
+        QSizeF(24.0, 24.0));
+    const QRectF triangleBounds =
+        frame.currentLineIndicator.boundingRect();
+    QCOMPARE(triangleBounds.width(), 12.0);
+    QCOMPARE(triangleBounds.height(), 14.0);
+    QVERIFY(!frame.lines.at(1).fixedAdvance);
+
+    QImage image(
+        360, 90, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    paintSession(session, image);
+    QCOMPARE(
+        image.pixelColor(1, 45),
+        QColor(QStringLiteral("#00472E")));
+    QCOMPARE(
+        image.pixelColor(1, 15),
+        frame.theme.gutterBackground);
+    const QPointF indicatorCenter =
+        frame.currentLineIndicatorRect.center();
+    QCOMPARE(
+        image.pixelColor(
+            static_cast<int>(indicatorCenter.x() - 2.0),
+            static_cast<int>(indicatorCenter.y())),
+        QColor(QStringLiteral("#FFFFFF")));
 }
 
 void EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport()
@@ -1219,6 +1466,8 @@ void EditorCoreTests::editorErrorUtilMapsStableMessages()
         EditorErrorCode::TaskBusy).isEmpty());
     QVERIFY(!EditorErrorUtil::toText(
         EditorErrorCode::OperationTooLarge).isEmpty());
+    QVERIFY(!EditorErrorUtil::toText(
+        EditorErrorCode::SavePathConflictsWithTarget).isEmpty());
     QVERIFY(EditorErrorUtil::toText(
         EditorErrorCode::TaskBusy)
         != EditorErrorUtil::toText(
@@ -1277,6 +1526,25 @@ void EditorCoreTests::sessionUndoRedoPropertiesTrackHistoryBranches()
     QVERIFY(session.canUndo());
     QVERIFY(!session.canRedo());
     QVERIFY(historySpy.count() >= 5);
+}
+
+void EditorCoreTests::disabledSessionCanExitMultiSelectMode()
+{
+    EditorSession session;
+    QVERIFY(session.initialize(
+        makeDocument(QStringLiteral("G54\n"))));
+    session.setMultiSelectMode(true);
+    session.cursor()->selectRange(0, 3);
+    QVERIFY(session.multiSelectMode());
+    QVERIFY(session.hasSelection());
+
+    session.setEnabled(false);
+    session.setMultiSelectMode(false);
+    QVERIFY(!session.multiSelectMode());
+    QVERIFY(!session.hasSelection());
+
+    session.setMultiSelectMode(true);
+    QVERIFY(!session.multiSelectMode());
 }
 
 void EditorCoreTests::documentLengthLimitAcceptsExactBoundary()
@@ -2532,10 +2800,16 @@ void EditorCoreTests::singleLine100MiBVisibleInteractionStaysBounded()
     verifyElapsedBelow("100MiB single-line visible paint", timer.elapsed(), 250);
     QVERIFY(hasNonBackgroundPixels(image));
 
-    const qreal gutter = session.viewLayoutForTests()->gutterWidth(*session.document());
+    const qreal gutter =
+        session.viewLayoutForTests()->gutterWidth(*session.document());
+    const EditorLayoutSnapshot visibleLayout =
+        session.viewLayoutForTests()->prepareLayout();
+    const qreal targetX =
+        visibleLayout.cursorRect(firstVisibleColumn + 5).x();
     timer.restart();
     session.setCursorFromPoint(
-        QPointF(gutter + 5.0 * session.viewLayoutForTests()->charWidth(), 10.0), false);
+        QPointF(std::max(gutter, targetX) + 0.1, 10.0),
+        false);
     verifyElapsedBelow("100MiB single-line click position", timer.elapsed(), 100);
     QCOMPARE(session.cursor()->position(), firstVisibleColumn + 5);
 
@@ -4264,6 +4538,156 @@ void EditorCoreTests::workspaceSaveAndCloseHonorsSavedRevision()
     QVERIFY(QFile::exists(newPath));
 }
 
+void EditorCoreTests::workspaceRecentFilesStayBoundedAndSaveAsAdds()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    QStringList paths;
+    for (int index = 0; index < 6; ++index) {
+        const QString path = tempDir.filePath(
+            QStringLiteral("recent-%1.nc").arg(index));
+        QVERIFY(writeUtf8File(
+            path,
+            QByteArrayLiteral("G54\n")));
+        paths.append(path);
+    }
+
+    EditorWorkspace workspace;
+    QSignalSpy recentSpy(
+        &workspace,
+        &EditorWorkspace::recentFilePathsChanged);
+    for (int index = 0; index < paths.size(); ++index) {
+        if (workspace.sessionCount() == 0) {
+            workspace.openFile(paths.at(index));
+        } else {
+            workspace.switchSessionFile(
+                0, paths.at(index));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !workspace.isLoading(),
+            5000);
+        QCOMPARE(
+            workspace.recentFilePaths().first(),
+            QFileInfo(paths.at(index)).canonicalFilePath());
+    }
+
+    QCOMPARE(workspace.recentFilePaths().size(), 5);
+    QVERIFY(!workspace.recentFilePaths().contains(
+        QFileInfo(paths.first()).canonicalFilePath()));
+    QCOMPARE(recentSpy.count(), 6);
+
+    const QStringList beforeSameFile =
+        workspace.recentFilePaths();
+    workspace.switchSessionFile(0, paths.last());
+    QCOMPARE(
+        workspace.recentFilePaths(),
+        beforeSameFile);
+
+    const QString saveAsPath =
+        tempDir.filePath(QStringLiteral("saved-as.nc"));
+    workspace.saveActiveSessionAs(saveAsPath);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !workspace.isLoading(),
+        5000);
+    QCOMPARE(
+        workspace.recentFilePaths().first(),
+        QFileInfo(saveAsPath).canonicalFilePath());
+    QCOMPARE(workspace.recentFilePaths().size(), 5);
+
+    EditorWorkspace freshWorkspace;
+    QVERIFY(freshWorkspace.recentFilePaths().isEmpty());
+}
+
+void EditorCoreTests::workspaceSwitchFileHandlesUntitledAndExistingWindow()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString firstPath =
+        tempDir.filePath(QStringLiteral("first.nc"));
+    const QString secondPath =
+        tempDir.filePath(QStringLiteral("second.nc"));
+    QVERIFY(writeUtf8File(
+        firstPath,
+        QByteArrayLiteral("G54\n")));
+    QVERIFY(writeUtf8File(
+        secondPath,
+        QByteArrayLiteral("M30\n")));
+
+    EditorWorkspace workspace;
+    QSignalSpy promptSpy(
+        &workspace,
+        &EditorWorkspace::
+            pendingSessionActionConfirmationRequested);
+    QSignalSpy errorSpy(
+        &workspace,
+        &EditorWorkspace::errorOccurred);
+
+    workspace.createNewDocument();
+    auto* untitled = qobject_cast<EditorSession*>(
+        workspace.activeSessionObject());
+    QVERIFY(untitled);
+    QPointer<EditorSession> originalUntitled(untitled);
+
+    workspace.switchSessionFile(0, firstPath);
+    QCOMPARE(promptSpy.count(), 1);
+    QVERIFY(promptSpy.at(0).at(1).toBool());
+    QCOMPARE(workspace.activeSessionObject(), untitled);
+    workspace.cancelPendingSessionAction();
+    QCOMPARE(workspace.activeSessionObject(), untitled);
+
+    workspace.switchSessionFile(0, firstPath);
+    QCOMPARE(promptSpy.count(), 2);
+    QVERIFY(!workspace.savePendingSessionActionAs(
+        firstPath));
+    QVERIFY(!workspace.isLoading());
+    QVERIFY(!originalUntitled.isNull());
+    QCOMPARE(errorSpy.count(), 1);
+    QCOMPARE(
+        qvariant_cast<EditorErrorCode>(
+            errorSpy.at(0).at(0)),
+        EditorErrorCode::SavePathConflictsWithTarget);
+
+    const QString savedUntitledPath =
+        tempDir.filePath(QStringLiteral("saved-untitled.nc"));
+    QVERIFY(workspace.savePendingSessionActionAs(
+        savedUntitledPath));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !workspace.isLoading(),
+        5000);
+    QVERIFY(originalUntitled.isNull());
+    QCOMPARE(
+        qobject_cast<EditorSession*>(
+            workspace.activeSessionObject())->filePath(),
+        QFileInfo(firstPath).canonicalFilePath());
+    QCOMPARE(
+        workspace.recentFilePaths().at(0),
+        QFileInfo(firstPath).canonicalFilePath());
+    QCOMPARE(
+        workspace.recentFilePaths().at(1),
+        QFileInfo(savedUntitledPath).canonicalFilePath());
+
+    workspace.openAdditionalFile(secondPath);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !workspace.isLoading(),
+        5000);
+    QCOMPARE(workspace.sessionCount(), 2);
+    workspace.setActiveIndex(0);
+    auto* firstSession = qobject_cast<EditorSession*>(
+        workspace.activeSessionObject());
+    QVERIFY(firstSession);
+    firstSession->insertText(QStringLiteral("N10 "));
+    QVERIFY(firstSession->isDirty());
+
+    workspace.switchSessionFile(0, secondPath);
+    QCOMPARE(workspace.activeIndex(), 1);
+    QCOMPARE(promptSpy.count(), 2);
+    QVERIFY(firstSession->isDirty());
+    QCOMPARE(
+        firstSession->document()->allText(),
+        QStringLiteral("N10 G54\n"));
+}
+
 int runArchitectureTests(int argc, char** argv);
 
 int main(int argc, char** argv)
@@ -4272,7 +4696,12 @@ int main(int argc, char** argv)
         qputenv("QSG_RENDER_LOOP", "threaded");
     }
     QGuiApplication application(argc, argv);
-    QFontDatabase::addApplicationFont(QStringLiteral("C:/Windows/Fonts/consola.ttf"));
+    const QString openSansPath =
+        QFINDTESTDATA(
+            "../resources/fonts/OpenSans-Regular.ttf");
+    QFontDatabase::addApplicationFont(openSansPath);
+    QFontDatabase::addApplicationFont(
+        QStringLiteral("C:/Windows/Fonts/msyh.ttc"));
     if (qEnvironmentVariableIsSet("EDITOR_ARCHITECTURE_TESTS_ONLY")) {
         return runArchitectureTests(argc, argv);
     }

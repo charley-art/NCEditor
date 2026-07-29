@@ -3,6 +3,7 @@
         <file>qml/Main.qml</file>
         <file>qml/EditorWorkspaceView.qml</file>
         <file>qml/EditorPane.qml</file>
+        <file>qml/RecentFileComboBox.qml</file>
         <file>qml/ActionButton.qml</file>
         <file>qml/SideActionBar.qml</file>
         <file>qml/FloatingActionMenu.qml</file>
@@ -10,5 +11,9 @@
         <file>qml/FindReplaceDialog.qml</file>
         <file>qml/ToolBarView.qml</file>
         <file>qml/StatusBarView.qml</file>
+    </qresource>
+    <qresource prefix="/fonts">
+        <file alias="OpenSans-Regular.ttf">resources/fonts/OpenSans-Regular.ttf</file>
+        <file alias="OFL-OpenSans.txt">resources/fonts/OFL-OpenSans.txt</file>
     </qresource>
 </RCC>

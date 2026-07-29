@@ -8,6 +8,7 @@
 #include <QFont>
 #include <QGlyphRun>
 #include <QPointF>
+#include <QPolygonF>
 #include <QRectF>
 #include <QString>
 #include <QVector>
@@ -30,7 +31,7 @@ struct RenderLine {
     QPointF layoutPosition;
     QString text;
     QVector<RenderFormatRange> formats;
-    bool ascii = true;
+    bool fixedAdvance = true;
     int layoutFirstColumn = 0;
     QVector<RenderGlyphRun> glyphRuns;
 };
@@ -44,7 +45,7 @@ struct RenderPreedit {
     QString text;
     QRectF rect;
     QRectF cursorRect;
-    bool ascii = true;
+    bool fixedAdvance = true;
     QVector<RenderGlyphRun> glyphRuns;
 };
 
@@ -53,16 +54,17 @@ struct RenderTheme {
     QColor gutterBackground = QColor(15, 22, 35);
     QColor gutterText = QColor(104, 113, 129);
     QColor gutterDivider = QColor(37, 47, 66);
-    QColor text = QColor(235, 240, 247);
+    QColor text = QColor(255, 255, 255);
     QColor syntaxCommand = QColor(100, 217, 255);
     QColor syntaxAddress = QColor(145, 199, 255);
     QColor syntaxNumber = QColor(202, 255, 166);
     QColor syntaxComment = QColor(122, 196, 143);
-    QColor currentLine = QColor(0, 78, 54);
-    QColor selection = QColor(40, 92, 143, 170);
-    QColor search = QColor(116, 86, 20, 150);
-    QColor currentSearch = QColor(255, 173, 51, 150);
-    QColor currentSearchBorder = QColor(255, 212, 84);
+    QColor currentLine = QColor(0, 71, 46);
+    QColor lineIndicator = QColor(255, 255, 255);
+    QColor selection = QColor(0, 71, 46);
+    QColor search = QColor(69, 126, 206);
+    QColor currentSearch = QColor(69, 126, 206);
+    QColor currentSearchBorder = QColor(69, 126, 206);
     QColor cursor = QColor(230, 237, 246);
     QColor preeditBackground = QColor(31, 48, 69);
     QColor preeditUnderline = QColor(100, 217, 255);
@@ -73,6 +75,8 @@ struct RenderFrame {
     QRectF textClipRect;
     QRectF gutterRect;
     QRectF currentLineRect;
+    QRectF currentLineIndicatorRect;
+    QPolygonF currentLineIndicator;
     QRectF cursorRect;
     QFont font;
     QVector<RenderLine> lines;

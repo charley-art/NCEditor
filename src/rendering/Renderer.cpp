@@ -97,6 +97,10 @@ void paintGutter(QPainter& painter, const RenderFrame& frame)
 {
     painter.fillRect(
         frame.gutterRect, frame.theme.gutterBackground);
+    painter.fillRect(
+        frame.currentLineRect.intersected(
+            frame.gutterRect),
+        frame.theme.currentLine);
     painter.setPen(frame.theme.gutterText);
     for (const RenderLine& line : frame.lines) {
         painter.drawText(
@@ -112,6 +116,16 @@ void paintGutter(QPainter& painter, const RenderFrame& frame)
         QPointF(
             frame.gutterWidth - 0.5,
             frame.gutterRect.bottom()));
+    if (!frame.currentLineIndicator.isEmpty()) {
+        painter.save();
+        painter.setRenderHint(
+            QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(frame.theme.lineIndicator);
+        painter.drawPolygon(
+            frame.currentLineIndicator);
+        painter.restore();
+    }
 }
 
 void paintTextLines(QPainter& painter, const RenderFrame& frame)
@@ -121,7 +135,7 @@ void paintTextLines(QPainter& painter, const RenderFrame& frame)
     painter.setPen(frame.theme.text);
     const QFontMetricsF metrics(frame.font);
     for (const RenderLine& line : frame.lines) {
-        if (line.ascii) {
+        if (line.fixedAdvance) {
             drawAsciiLine(
                 painter,
                 line,
@@ -149,7 +163,7 @@ void paintOverlays(QPainter& painter, const RenderFrame& frame)
         frame.theme.preeditBackground);
     painter.setPen(frame.theme.text);
     const QFontMetricsF metrics(frame.font);
-    if (frame.preedit.ascii) {
+    if (frame.preedit.fixedAdvance) {
         painter.drawText(
             QPointF(
                 frame.preedit.rect.x(),

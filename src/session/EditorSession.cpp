@@ -797,7 +797,7 @@ bool EditorSession::multiSelectMode() const { return m_multiSelectMode; }
 
 void EditorSession::setMultiSelectMode(bool enabled)
 {
-    if (!m_enabled) {
+    if (!m_enabled && enabled) {
         return;
     }
     if (m_multiSelectMode == enabled) {

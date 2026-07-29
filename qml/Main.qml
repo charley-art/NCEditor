@@ -37,10 +37,19 @@ ApplicationWindow {
         selectMultiple: false
         nameFilters: ["NC files (*.nc)", "All files (*)"]
         onAccepted: {
-            if (window.saveAsForPendingAction)
-                editorWorkspace.savePendingSessionActionAs(window.localPath(fileUrl))
-            else
+            if (window.saveAsForPendingAction) {
+                var accepted =
+                    editorWorkspace.savePendingSessionActionAs(
+                        window.localPath(fileUrl))
+                if (!accepted) {
+                    Qt.callLater(function() {
+                        saveAsDialog.open()
+                    })
+                    return
+                }
+            } else {
                 editorWorkspace.saveActiveSessionAs(window.localPath(fileUrl))
+            }
             window.saveAsForPendingAction = false
         }
         onRejected: {
@@ -145,7 +154,7 @@ ApplicationWindow {
         function trigger() {
             if (window.activeSession && window.activeSession.filePath.length > 0)
                 editorWorkspace.saveActiveSession()
-            else {
+               else {
                 window.saveAsForPendingAction = false
                 saveAsDialog.open()
             }
@@ -200,6 +209,10 @@ ApplicationWindow {
             unsavedChangesDialog.requiresSaveAs = requiresSaveAs
             unsavedChangesDialog.actionDescription = actionDescription
             unsavedChangesDialog.open()
+        }
+        function onLoadingChanged() {
+            if (editorWorkspace.loading && findDialog.visible)
+                findDialog.close()
         }
     }
 

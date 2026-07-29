@@ -7,6 +7,7 @@
 
 #include <QAbstractListModel>
 #include <QPointer>
+#include <QStringList>
 #include <QTimer>
 #include <QVector>
 
@@ -27,6 +28,8 @@ class EditorWorkspace : public QAbstractListModel {
     Q_PROPERTY(bool canCancelLoading READ canCancelLoading NOTIFY ioStateChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     Q_PROPERTY(QObject* currentFindSession READ currentFindSessionObject CONSTANT)
+    Q_PROPERTY(QStringList recentFilePaths READ recentFilePaths
+               NOTIFY recentFilePathsChanged)
 
 public:
     enum Role {
@@ -56,13 +59,17 @@ public:
     bool canCancelLoading() const;
     QString statusMessage() const;
     QObject* currentFindSessionObject() const;
+    QStringList recentFilePaths() const;
 
     Q_INVOKABLE void openFile(const QString& filePath);
     Q_INVOKABLE void openAdditionalFile(const QString& filePath);
+    Q_INVOKABLE void switchSessionFile(
+        int sessionIndex,
+        const QString& filePath);
     Q_INVOKABLE void createNewDocument();
     Q_INVOKABLE void closeSession(int index);
     Q_INVOKABLE void savePendingSessionAction();
-    Q_INVOKABLE void savePendingSessionActionAs(
+    Q_INVOKABLE bool savePendingSessionActionAs(
         const QString& filePath);
     Q_INVOKABLE void discardPendingSessionAction();
     Q_INVOKABLE void cancelPendingSessionAction();
@@ -81,6 +88,7 @@ signals:
     void ioStateChanged();
     void enabledChanged();
     void statusMessageChanged();
+    void recentFilePathsChanged();
     void errorOccurred(EditorErrorCode error);
     void pendingSessionActionConfirmationRequested(
         const QString& fileName,
@@ -102,11 +110,20 @@ private:
         bool addsSession);
     bool hasSameDisplayNameOpened(const QString& filePath, const EditorSession* excludedSession = nullptr) const;
     int indexOfSession(EditorSession* session) const;
+    int indexOfSessionByFilePath(
+        const QString& filePath) const;
+    QString normalizeFilePath(
+        const QString& filePath) const;
+    bool sameFilePath(
+        const QString& left,
+        const QString& right) const;
+    void recordRecentFile(const QString& filePath);
+    void removeRecentFile(const QString& filePath);
     LoadedDocument makeUntitledDocument();
     std::unique_ptr<EditorSession> createSession(
         LoadedDocument loaded);
     void connectSession(EditorSession* session);
-    void appendSession(LoadedDocument loaded);
+    bool appendSession(LoadedDocument loaded);
     bool replaceSession(
         EditorSession* target,
         LoadedDocument loaded);
@@ -138,6 +155,7 @@ private:
 
 private:
     static constexpr int MaxSessionCount = 4;
+    static constexpr int MaxRecentFileCount = 5;
 
     struct WorkspaceOperation {
         enum class Stage {
@@ -163,6 +181,7 @@ private:
     std::vector<std::unique_ptr<EditorSession>> m_sessions;
     std::unique_ptr<WorkspaceOperation> m_operation;
     QTimer m_statusTimer;
+    QStringList m_recentFilePaths;
     QString m_transientStatusMessage;
     bool m_shuttingDown = false;
     int m_nextOperationId = 0;

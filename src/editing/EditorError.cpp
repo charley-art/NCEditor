@@ -25,6 +25,8 @@ QString EditorErrorUtil::toText(EditorErrorCode code)
         return QStringLiteral("目标编辑窗口已不存在。");
     case EditorErrorCode::DocumentChangedDuringSave:
         return QStringLiteral("保存期间文档发生变化，后续操作已取消。");
+    case EditorErrorCode::SavePathConflictsWithTarget:
+        return QStringLiteral("保存路径不能与待切换的目标文件相同。");
     case EditorErrorCode::FileOpenFailed:
         return QStringLiteral("无法打开文件。");
     case EditorErrorCode::FileReadFailed:

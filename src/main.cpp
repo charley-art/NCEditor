@@ -2,6 +2,7 @@
 #include "workspace/EditorWorkspace.h"
 
 #include <QCoreApplication>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -17,10 +18,17 @@ int main(int argc, char* argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("BigNC"));
     QCoreApplication::setApplicationName(QStringLiteral("BigNCFileEditor"));
     QQuickStyle::setStyle(QStringLiteral("Fusion"));
+    QFontDatabase::addApplicationFont(
+        QStringLiteral(":/fonts/OpenSans-Regular.ttf"));
 
     qmlRegisterType<EditorViewItem>("LargeEditor", 1, 0, "EditorViewItem");
 
     EditorWorkspace editorWorkspace;
+    const bool smokeTest =
+        app.arguments().contains(QStringLiteral("--smoke-test"));
+    if (smokeTest) {
+        editorWorkspace.createNewDocument();
+    }
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("editorWorkspace"), &editorWorkspace);
@@ -30,7 +38,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    if (app.arguments().contains(QStringLiteral("--smoke-test"))) {
+    if (smokeTest) {
         QTimer::singleShot(250, &app, &QCoreApplication::quit);
     }
 
