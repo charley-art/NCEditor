@@ -9,15 +9,6 @@
 #include <algorithm>
 #include <cmath>
 
-namespace {
-
-QString escapedRichText(const QString& text)
-{
-    return text.toHtmlEscaped();
-}
-
-}
-
 EditorLineWindowModel::EditorLineWindowModel(
     const DocumentModel& document,
     const EditorCursor& cursor,
@@ -58,10 +49,8 @@ QVariant EditorLineWindowModel::data(
         return line.lineStartOffset;
     case PlainTextRole:
         return line.plainText;
-    case DisplayTextRole:
-        return line.displayText;
-    case RichTextEnabledRole:
-        return line.richTextEnabled;
+    case SearchRangesRole:
+        return line.searchRanges;
     case CurrentLineRole:
         return line.currentLine;
     case CursorColumnRole:
@@ -70,8 +59,6 @@ QVariant EditorLineWindowModel::data(
         return line.selectionStart;
     case SelectionEndRole:
         return line.selectionEnd;
-    case SelectionIncludesNewlineRole:
-        return line.selectionIncludesNewline;
     default:
         return QVariant();
     }
@@ -84,15 +71,11 @@ QHash<int, QByteArray> EditorLineWindowModel::roleNames() const
     roles.insert(LineNumberRole, "lineNumber");
     roles.insert(LineStartOffsetRole, "lineStartOffset");
     roles.insert(PlainTextRole, "plainText");
-    roles.insert(DisplayTextRole, "displayText");
-    roles.insert(RichTextEnabledRole, "richTextEnabled");
+    roles.insert(SearchRangesRole, "searchRanges");
     roles.insert(CurrentLineRole, "currentLine");
     roles.insert(CursorColumnRole, "cursorColumn");
     roles.insert(SelectionStartRole, "selectionStart");
     roles.insert(SelectionEndRole, "selectionEnd");
-    roles.insert(
-        SelectionIncludesNewlineRole,
-        "selectionIncludesNewline");
     return roles;
 }
 
@@ -234,12 +217,11 @@ EditorLineWindowModel::buildLine(
     line.plainText = m_document.text(
         line.lineStartOffset,
         lineEnd - line.lineStartOffset);
-    line.displayText = hasSearchDecorations
-        ? buildDisplayText(
-              line.lineStartOffset,
-              line.plainText,
-              &line.richTextEnabled)
-        : line.plainText;
+    if (hasSearchDecorations) {
+        line.searchRanges = buildSearchRanges(
+            line.lineStartOffset,
+            lineEnd);
+    }
 
     line.currentLine =
         cursorLine == documentLine;
@@ -259,69 +241,34 @@ EditorLineWindowModel::buildLine(
         line.selectionEnd =
             localEnd - line.lineStartOffset;
     }
-    line.selectionIncludesNewline =
-        documentLine + 1 < m_document.lineCount()
-        && selectionStart <= lineEnd
-        && selectionEnd > lineEnd;
     return line;
 }
 
-QString EditorLineWindowModel::buildDisplayText(
+QVariantList EditorLineWindowModel::buildSearchRanges(
     int lineStart,
-    const QString& text,
-    bool* richTextEnabled) const
+    int lineEnd) const
 {
-    if (richTextEnabled) {
-        *richTextEnabled = false;
-    }
-    const int lineEnd = lineStart + text.length();
     const QVector<TextDecoration> matches =
         m_decorations.decorationsInRange(
             DecorationSource::Search,
             lineStart,
             lineEnd,
             m_document.revision());
-    if (matches.isEmpty()) {
-        return text;
-    }
-
-    QString html = QStringLiteral(
-        "<pre style=\"margin:0; color:#FFFFFF; "
-        "font-family:'Open Sans'; font-size:18px;\">");
-    int column = 0;
+    QVariantList ranges;
+    ranges.reserve(matches.size());
     for (const TextDecoration& match : matches) {
         const int start = std::max(
             0, match.offset - lineStart);
         const int end = std::min(
-            text.length(),
+            lineEnd - lineStart,
             match.offset + match.length - lineStart);
-        if (end <= start || end <= column) {
+        if (end <= start) {
             continue;
         }
-        const int effectiveStart =
-            std::max(column, start);
-        if (effectiveStart > column) {
-            html += escapedRichText(
-                text.mid(
-                    column,
-                    effectiveStart - column));
-        }
-        html += QStringLiteral(
-            "<span style=\"background-color:#457ECE; "
-            "color:#FFFFFF;\">");
-        html += escapedRichText(
-            text.mid(
-                effectiveStart,
-                end - effectiveStart));
-        html += QStringLiteral("</span>");
-        column = end;
+        QVariantMap range;
+        range.insert(QStringLiteral("start"), start);
+        range.insert(QStringLiteral("end"), end);
+        ranges.append(range);
     }
-    if (column < text.length()) {
-        html += escapedRichText(text.mid(column));
-    }
-    html += QStringLiteral("</pre>");
-    if (richTextEnabled) {
-        *richTextEnabled = true;
-    }
-    return html;
+    return ranges;
 }

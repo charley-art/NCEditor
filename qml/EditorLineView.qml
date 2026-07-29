@@ -60,20 +60,11 @@ FocusScope {
         if (activeEditor.text !== nextText)
             activeEditor.text = nextText
         activeEditor.acceptedText = nextText
+        activeEditor.deselect()
         activeEditor.cursorPosition = Math.max(
                     0,
                     Math.min(nextText.length,
                              session.cursorColumn))
-        var selectionStart = Math.max(
-                    0,
-                    Math.min(nextText.length,
-                             session.activeLineSelectionStart))
-        var selectionEnd = Math.max(
-                    selectionStart,
-                    Math.min(nextText.length,
-                             session.activeLineSelectionEnd))
-        if (selectionEnd > selectionStart)
-            activeEditor.select(selectionStart, selectionEnd)
         activeEditor.syncing = false
     }
 
@@ -125,18 +116,18 @@ FocusScope {
                 model.selectionStart
             property int projectedSelectionEnd:
                 model.selectionEnd
+            property var projectedSearchRanges:
+                model.searchRanges
 
             width: lineList.width
             height: root.editorLineHeight
 
-            function updateSelection() {
-                displayText.deselect()
-                if (projectedSelectionEnd
-                        > projectedSelectionStart) {
-                    displayText.select(
-                                projectedSelectionStart,
-                                projectedSelectionEnd)
-                }
+            function textXAt(column) {
+                var boundedColumn = Math.max(
+                            0,
+                            Math.min(displayText.length, column))
+                return displayText.positionToRectangle(
+                            boundedColumn).x
             }
 
             function columnAt(viewX) {
@@ -157,11 +148,6 @@ FocusScope {
                                     localX,
                                     height / 2)))
             }
-
-            onProjectedSelectionStartChanged:
-                Qt.callLater(updateSelection)
-            onProjectedSelectionEndChanged:
-                Qt.callLater(updateSelection)
 
             Rectangle {
                 anchors.fill: parent
@@ -206,8 +192,50 @@ FocusScope {
                 height: parent.height
                 clip: true
 
+                Repeater {
+                    model: lineDelegate.projectedSearchRanges
+
+                    delegate: Rectangle {
+                        property int rangeStart: modelData.start
+                        property int rangeEnd: modelData.end
+
+                        objectName: "searchHighlight"
+                        x: displayText.x
+                           + lineDelegate.textXAt(rangeStart)
+                        y: 0
+                        width: Math.max(
+                                   0,
+                                   lineDelegate.textXAt(rangeEnd)
+                                   - lineDelegate.textXAt(rangeStart))
+                        height: textViewport.height
+                        visible: width > 0
+                        color: "#457ECE"
+                        z: 1
+                    }
+                }
+
+                Rectangle {
+                    objectName: "selectionHighlight"
+                    x: displayText.x
+                       + lineDelegate.textXAt(
+                           lineDelegate.projectedSelectionStart)
+                    y: 0
+                    width: Math.max(
+                               0,
+                               lineDelegate.textXAt(
+                                   lineDelegate.projectedSelectionEnd)
+                               - lineDelegate.textXAt(
+                                   lineDelegate.projectedSelectionStart))
+                    height: textViewport.height
+                    visible: lineDelegate.projectedSelectionEnd
+                             > lineDelegate.projectedSelectionStart
+                    color: "#00472E"
+                    z: 2
+                }
+
                 TextEdit {
                     id: displayText
+                    objectName: "displayTextLine"
 
                     x: -(root.session
                          ? root.session.horizontalScrollPixels
@@ -219,35 +247,18 @@ FocusScope {
                                       ? root.session.horizontalScrollPixels
                                       : 0))
                     height: parent.height
-                    text: model.displayText
-                    textFormat: model.richTextEnabled
-                                ? TextEdit.RichText
-                                : TextEdit.PlainText
+                    text: lineDelegate.plainText
+                    textFormat: TextEdit.PlainText
                     color: "#FFFFFF"
-                    selectedTextColor: "#FFFFFF"
-                    selectionColor: "#00472E"
                     font.family: "Open Sans"
                     font.pixelSize: 18
                     wrapMode: TextEdit.NoWrap
                     readOnly: true
                     selectByMouse: false
                     activeFocusOnPress: false
-                    persistentSelection: true
                     visible: !(model.currentLine
-                               && activeEditor.visible
-                               && activeEditor.activeFocus)
-
-                    Component.onCompleted:
-                        Qt.callLater(lineDelegate.updateSelection)
-                }
-
-                Rectangle {
-                    visible: model.selectionIncludesNewline
-                    x: displayText.x + displayText.contentWidth
-                    y: (parent.height - 18) / 2
-                    width: 8
-                    height: 18
-                    color: "#00472E"
+                               && activeEditor.visible)
+                    z: 3
                 }
             }
         }
@@ -287,6 +298,7 @@ FocusScope {
                           ? root.session.horizontalScrollPixels
                           : 0))
         height: root.editorLineHeight
+        textFormat: TextEdit.PlainText
         color: "#FFFFFF"
         selectionColor: root.session
                         && root.session.multiSelectMode

@@ -309,8 +309,12 @@ void ArchitectureTests::qmlViewUsesNativeWindowedComponents()
     QVERIFY(contents.contains("TextEdit {"));
     QVERIFY(contents.contains("objectName: \"activeEditor\""));
     QVERIFY(contents.contains("cacheBuffer: height"));
+    QVERIFY(contents.contains("positionToRectangle"));
+    QVERIFY(contents.contains("TextEdit.PlainText"));
     QVERIFY(!contents.contains("EditorViewItem"));
     QVERIFY(!contents.contains("Canvas"));
+    QVERIFY(!contents.contains("TextEdit.RichText"));
+    QVERIFY(!contents.contains("selectionIncludesNewline"));
 }
 
 void ArchitectureTests::sessionHasNoCustomRenderPipeline()

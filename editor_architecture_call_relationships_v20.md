@@ -112,7 +112,7 @@ EditorPane.qml
 
 - 行数约为 `visibleLineCount * 2 + 2`。
 - 窗口围绕第一可见行保留前后缓冲。
-- 每行只包含行号、纯文本、可选搜索富文本、当前行状态和局部选区。
+- 每行只包含行号、纯文本、搜索区间、当前行状态和局部选区。
 - 全局 offset 只在 C++ 中换算，QML 不持有完整正文。
 - 5,000,000 行文档与 100 行文档使用相同数量级的 delegate。
 
@@ -137,8 +137,10 @@ localContentY = globalScrollY - windowStartLine * lineHeight
 5. `DocumentModel` 原子校验并执行；失败时 QML 恢复已接受文本。
 
 鼠标命中使用 delegate 内只读 `TextEdit.positionAt()`，再调用
-`setCursorAtLineColumn()`。这避免 C++ 与 Qt Quick 各维护一套字符宽度、
-中文排版和输入法坐标。
+`setCursorAtLineColumn()`。搜索和选区背景使用同一 `TextEdit` 的
+`positionToRectangle()` 取得横坐标，并由 QML 绘制满行高矩形。模型始终
+提供纯文本，不生成或传递 HTML。这避免 C++ 与 Qt Quick 各维护一套字符
+宽度、中文排版和输入法坐标。
 
 被禁用的 Ctrl/Alt/Meta 文档快捷键、Shift 导航选区快捷键以及系统剪贴板
 组合键在活动 `TextEdit` 的 Keys 处理器中直接消费。带 Shift 的普通文本
@@ -182,11 +184,12 @@ FindReplaceDialog
   -> FindTarget::activateFindMatch()
   -> EditorCursor
   -> EditorSession 准备实际可见行的搜索装饰
-  -> EditorLineWindowModel 生成 #457ECE 富文本片段
+  -> EditorLineWindowModel 返回局部匹配区间
+  -> EditorLineView 使用 #457ECE 几何叠层
 ```
 
-拖动选区由 Qt 原生 selection 使用 `#00472E`。搜索匹配由行模型生成
-`#457ECE` 背景。当前搜索匹配在活动 `TextEdit` 中使用蓝色 selection。
+拖动选区由 QML 几何叠层使用 `#00472E`，搜索匹配使用 `#457ECE`。
+文字始终由纯文本 `TextEdit` 绘制，背景层不改变或包装正文。
 
 ## 7. 线程模型
 

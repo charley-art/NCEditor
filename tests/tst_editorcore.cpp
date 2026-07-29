@@ -448,6 +448,7 @@ private slots:
     void largeDocumentVirtualScrollPositionStaysBounded();
     void maximumLineSelectionUsesBoundedPresentation();
     void nativeTextEditOwnsSearchGeometry();
+    void qmlSemanticHighlightsUseFullLineGeometry();
     void oversizedSingleLineIsRejectedBeforePresentation();
     void maximumLineHorizontalScrollStaysBounded();
     void horizontalScrollClampsWhenLongLineLeavesViewport();
@@ -1384,24 +1385,30 @@ void EditorCoreTests::lineWindowModelProjectsSelectionAndSearchDecoration()
             first,
             EditorLineWindowModel::SelectionEndRole).toInt(),
         3);
-    QVERIFY(model->data(
-        first,
-        EditorLineWindowModel::SelectionIncludesNewlineRole).toBool());
+    QVERIFY(!model->roleNames().values().contains(
+        QByteArrayLiteral("displayText")));
+    QVERIFY(!model->roleNames().values().contains(
+        QByteArrayLiteral("richTextEnabled")));
+    QVERIFY(!model->roleNames().values().contains(
+        QByteArrayLiteral("selectionIncludesNewline")));
 
     const QModelIndex second = model->index(1);
-    QVERIFY(model->data(
+    const QVariantList searchRanges = model->data(
         second,
-        EditorLineWindowModel::RichTextEnabledRole).toBool());
-    QVERIFY(model->data(
-        second,
-        EditorLineWindowModel::DisplayTextRole)
-        .toString()
-        .contains(QStringLiteral("#457ECE")));
+        EditorLineWindowModel::SearchRangesRole).toList();
+    QCOMPARE(searchRanges.size(), 1);
+    const QVariantMap searchRange =
+        searchRanges.first().toMap();
+    QCOMPARE(searchRange.value(QStringLiteral("start")).toInt(), 0);
+    QCOMPARE(searchRange.value(QStringLiteral("end")).toInt(), 2);
 
     const QModelIndex empty = model->index(2);
-    QVERIFY(model->data(
+    QCOMPARE(model->data(
         empty,
-        EditorLineWindowModel::SelectionIncludesNewlineRole).toBool());
+        EditorLineWindowModel::SelectionStartRole).toInt(), 0);
+    QCOMPARE(model->data(
+        empty,
+        EditorLineWindowModel::SelectionEndRole).toInt(), 0);
 }
 
 void EditorCoreTests::lineWindowModelPreservesNonAsciiText()
@@ -1433,7 +1440,7 @@ void EditorCoreTests::lineWindowModelReturnsDetachedDisplayData()
     model->refresh();
     QString detached = model->data(
         model->index(0),
-        EditorLineWindowModel::DisplayTextRole).toString();
+        EditorLineWindowModel::PlainTextRole).toString();
     session.setCursorAtLineColumn(0, 2, false);
     session.insertText(QStringLiteral("X"));
     QCOMPARE(detached, QStringLiteral("fa\u4F60\u597D"));
@@ -2913,20 +2920,128 @@ void EditorCoreTests::nativeTextEditOwnsSearchGeometry()
     EditorLineWindowModel* model =
         session.lineWindowModelForTests();
     model->refresh();
-    QVERIFY(model->data(
+    const QVariantList ranges = model->data(
         model->index(0),
-        EditorLineWindowModel::RichTextEnabledRole).toBool());
-    const QString display = model->data(
-        model->index(0),
-        EditorLineWindowModel::DisplayTextRole).toString();
-    QVERIFY(display.contains(QStringLiteral("#457ECE")));
+        EditorLineWindowModel::SearchRangesRole).toList();
+    QCOMPARE(ranges.size(), 1);
+    const QVariantMap range = ranges.first().toMap();
+    QCOMPARE(range.value(QStringLiteral("start")).toInt(), 81);
+    QCOMPARE(range.value(QStringLiteral("end")).toInt(), 82);
 
     const QString qmlPath =
         QFINDTESTDATA("../qml/EditorLineView.qml");
     QFile qml(qmlPath);
     QVERIFY(qml.open(QIODevice::ReadOnly));
-    QVERIFY(qml.readAll().contains(
-        "displayText.positionAt("));
+    const QByteArray qmlContents = qml.readAll();
+    QVERIFY(qmlContents.contains("displayText.positionAt("));
+    QVERIFY(qmlContents.contains(
+        "displayText.positionToRectangle("));
+    QVERIFY(qmlContents.contains(
+        "textFormat: TextEdit.PlainText"));
+    QVERIFY(!qmlContents.contains("TextEdit.RichText"));
+    QVERIFY(!qmlContents.contains("selectionIncludesNewline"));
+}
+
+void EditorCoreTests::qmlSemanticHighlightsUseFullLineGeometry()
+{
+    EditorSession session;
+    QVERIFY(session.initialize(makeDocument(
+        QStringLiteral("safasfasaf\nasf"))));
+    session.setMultiSelectMode(true);
+    session.cursor()->selectRange(0, 11);
+
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QQmlEngine engine;
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem* view =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(view);
+
+    QQuickWindow window;
+    window.setGeometry(0, 0, 640, 180);
+    view->setParentItem(window.contentItem());
+    view->setSize(QSizeF(640.0, 180.0));
+    QVERIFY(view->setProperty(
+        "session",
+        QVariant::fromValue(
+            static_cast<QObject*>(&session))));
+    QVERIFY(view->setProperty("editorActive", true));
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
+    QCoreApplication::processEvents();
+
+    TextDecoration match;
+    match.offset = 4;
+    match.length = 1;
+    match.kind = DecorationKind::SearchMatch;
+    session.decorationStore()->replace(
+        DecorationSource::Search,
+        session.document()->revision(),
+        { match });
+    session.lineWindowModelForTests()->refresh();
+
+    QList<QQuickItem*> visualItems;
+    QList<QQuickItem*> pendingItems;
+    pendingItems.append(view);
+    while (!pendingItems.isEmpty()) {
+        QQuickItem* item = pendingItems.takeFirst();
+        visualItems.append(item);
+        pendingItems.append(item->childItems());
+    }
+
+    QQuickItem* selection = nullptr;
+    QQuickItem* search = nullptr;
+    QQuickItem* textItem = nullptr;
+    QStringList selectionDetails;
+    for (QQuickItem* item : visualItems) {
+        if (item->objectName()
+                == QStringLiteral("selectionHighlight")) {
+            selectionDetails.append(
+                QStringLiteral("visible=%1 width=%2 height=%3")
+                    .arg(item->isVisible())
+                    .arg(item->width())
+                    .arg(item->height()));
+            if (item->isVisible() && item->width() > 0.0) {
+                selection = item;
+            }
+        } else if (item->objectName()
+                       == QStringLiteral("searchHighlight")) {
+            search = item;
+        } else if (item->objectName()
+                       == QStringLiteral("displayTextLine")
+                   && item->property("text").toString()
+                       == QStringLiteral("safasfasaf")) {
+            textItem = item;
+        }
+    }
+    QVERIFY2(selection, qPrintable(selectionDetails.join(
+        QStringLiteral("; "))));
+    QVERIFY(search);
+    QVERIFY(textItem);
+    QTRY_VERIFY_WITH_TIMEOUT(selection->isVisible(), 1000);
+    QTRY_VERIFY_WITH_TIMEOUT(search->isVisible(), 1000);
+
+    QCOMPARE(selection->height(), session.lineHeight());
+    QCOMPARE(search->height(), session.lineHeight());
+    QVERIFY(selection->width() > 0.0);
+    QVERIFY(search->width() > 0.0);
+    QVERIFY(search->width() < selection->width());
+    const qreal textContentWidth =
+        textItem->property("contentWidth").toReal();
+    QVERIFY(selection->width() <= textContentWidth);
+    QVERIFY2(textContentWidth - selection->width() <= 1.5,
+        qPrintable(QStringLiteral("selection=%1 text=%2")
+            .arg(selection->width())
+            .arg(textContentWidth)));
+    QCOMPARE(textItem->property("text").toString(),
+             QStringLiteral("safasfasaf"));
+    QVERIFY(!textItem->property("text").toString()
+                 .contains(QStringLiteral("DOCTYPE")));
+    window.hide();
 }
 
 void EditorCoreTests::oversizedSingleLineIsRejectedBeforePresentation()

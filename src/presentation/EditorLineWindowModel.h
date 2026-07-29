@@ -2,6 +2,7 @@
 
 #include <QAbstractListModel>
 #include <QString>
+#include <QVariantList>
 #include <QVector>
 
 class DocumentModel;
@@ -23,13 +24,11 @@ public:
         LineNumberRole,
         LineStartOffsetRole,
         PlainTextRole,
-        DisplayTextRole,
-        RichTextEnabledRole,
+        SearchRangesRole,
         CurrentLineRole,
         CursorColumnRole,
         SelectionStartRole,
-        SelectionEndRole,
-        SelectionIncludesNewlineRole
+        SelectionEndRole
     };
 
     EditorLineWindowModel(
@@ -62,13 +61,11 @@ private:
         int documentLine = 0;
         int lineStartOffset = 0;
         QString plainText;
-        QString displayText;
+        QVariantList searchRanges;
         int cursorColumn = -1;
         int selectionStart = 0;
         int selectionEnd = 0;
-        bool richTextEnabled = false;
         bool currentLine = false;
-        bool selectionIncludesNewline = false;
     };
 
     QVector<LineData> buildWindow(
@@ -84,10 +81,9 @@ private:
         int selectionStart,
         int selectionEnd,
         bool hasSearchDecorations) const;
-    QString buildDisplayText(
+    QVariantList buildSearchRanges(
         int lineStart,
-        const QString& text,
-        bool* richTextEnabled) const;
+        int lineEnd) const;
 
 private:
     const DocumentModel& m_document;
