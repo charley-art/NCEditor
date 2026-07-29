@@ -13,7 +13,6 @@ find_package(Qt5 REQUIRED COMPONENTS
 set(CORE_SOURCES
     src/workspace/EditorWorkspace.cpp
     src/session/EditorSession.cpp
-    src/qmlitems/EditorViewItem.cpp
     src/io/DocumentIO.cpp
     src/document/DocumentModel.cpp
     src/document/PersistentRope.cpp
@@ -25,8 +24,7 @@ set(CORE_SOURCES
     src/commands/EditCommand.cpp
     src/commands/UndoManager.cpp
     src/layout/EditorViewLayout.cpp
-    src/rendering/RenderFrame.cpp
-    src/rendering/Renderer.cpp
+    src/presentation/EditorLineWindowModel.cpp
     src/decorations/TextDecorationStore.cpp
     src/parsing/ParserService.cpp
     src/search/SearchEngine.cpp
@@ -36,7 +34,6 @@ set(CORE_SOURCES
 set(CORE_HEADERS
     src/workspace/EditorWorkspace.h
     src/session/EditorSession.h
-    src/qmlitems/EditorViewItem.h
     src/io/DocumentIO.h
     src/io/DocumentTransfer.h
     src/document/DocumentModel.h
@@ -51,8 +48,7 @@ set(CORE_HEADERS
     src/commands/EditCommand.h
     src/commands/UndoManager.h
     src/layout/EditorViewLayout.h
-    src/rendering/RenderFrame.h
-    src/rendering/Renderer.h
+    src/presentation/EditorLineWindowModel.h
     src/decorations/TextDecoration.h
     src/decorations/TextDecorationStore.h
     src/parsing/ParserService.h
@@ -102,4 +98,23 @@ target_link_libraries(editor_core_tests PRIVATE
 add_test(NAME editor_core_tests COMMAND editor_core_tests)
 set_tests_properties(editor_core_tests PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+)
+
+add_executable(editor_line_view_benchmark
+    ${CORE_SOURCES}
+    ${CORE_HEADERS}
+    tests/line_view_benchmark.cpp
+    qml.qrc
+)
+
+target_include_directories(
+    editor_line_view_benchmark PRIVATE src)
+
+target_link_libraries(editor_line_view_benchmark PRIVATE
+    Qt5::Core
+    Qt5::Gui
+    Qt5::Qml
+    Qt5::Quick
+    Qt5::QuickControls2
+    Qt5::Concurrent
 )

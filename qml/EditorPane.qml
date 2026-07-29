@@ -1,7 +1,6 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
-import LargeEditor 1.0
 
 Rectangle {
     id: root
@@ -138,12 +137,12 @@ Rectangle {
             }
         }
 
-        EditorViewItem {
+        EditorLineView {
             id: editorView
             Layout.fillWidth: true
             Layout.fillHeight: true
             session: root.sessionObject
-            focus: root.active
+            editorActive: root.active
             onActivated: {
                 root.activated()
             }

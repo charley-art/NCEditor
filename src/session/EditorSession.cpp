@@ -7,16 +7,14 @@
 #include "document/DocumentModel.h"
 #include "editing/EditorLimits.h"
 #include "layout/EditorViewLayout.h"
-#include "parsing/ParserService.h"
-#include "rendering/RenderFrame.h"
+#include "presentation/EditorLineWindowModel.h"
 #include "search/CurrentFindSession.h"
 #include "search/SearchEngine.h"
 
-#include <QThread>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <utility>
 
 class EditorSession::SessionFindTarget final
@@ -34,7 +32,6 @@ public:
                 emit documentChanged(
                     change,
                     m_session.m_document->revision());
-                emit m_session.frameInvalidated();
             });
     }
 
@@ -171,24 +168,22 @@ public:
     }
 
     void prepareVisibleDecorations(
-        const EditorLayoutSnapshot& layout)
+        int visibleStart,
+        int visibleEnd,
+        int documentRevision)
     {
         if (m_query.isEmpty()
-            || m_revision != layout.documentRevision
-            || layout.lines.isEmpty()) {
+            || m_revision != documentRevision
+            || visibleEnd <= visibleStart) {
             invalidateVisibleDecorations();
             return;
         }
 
         const int margin =
             std::max(0, m_query.length() - 1);
-        const int visibleStart =
-            layout.visibleStartOffset;
-        const int visibleEnd =
-            layout.visibleEndOffset;
         if (m_visibleQuery == m_query
             && m_visibleRevision
-                == layout.documentRevision
+                == documentRevision
             && m_visibleStart == visibleStart
             && m_visibleEnd == visibleEnd) {
             return;
@@ -197,60 +192,43 @@ public:
         const TextSnapshot snapshot =
             m_session.m_document->createSearchSnapshot();
         QVector<TextDecoration> decorations;
-        int lastDecorationOffset = -1;
-        int lastDecorationLength = -1;
-        for (const PreparedLine& line : layout.lines) {
-            const int sliceStart =
-                line.lineStartOffset + line.firstColumn;
-            const int sliceEnd =
-                sliceStart + line.visibleText.length();
-            if (sliceEnd <= sliceStart) {
+        const int searchStart =
+            std::max(0, visibleStart - margin);
+        const int searchEnd = std::min(
+            m_session.m_document->length(),
+            visibleEnd + margin);
+        const QVector<SearchMatch> matches =
+            SearchEngine::findInRange(
+                snapshot,
+                m_query,
+                searchStart,
+                searchEnd,
+                4096);
+        for (const SearchMatch& match : matches) {
+            if (match.offset + match.length
+                    <= visibleStart
+                || match.offset >= visibleEnd) {
                 continue;
             }
-            const int searchStart =
-                std::max(0, sliceStart - margin);
-            const int searchEnd = std::min(
-                m_session.m_document->length(),
-                sliceEnd + margin);
-            const QVector<SearchMatch> matches =
-                SearchEngine::findInRange(
-                    snapshot,
-                    m_query,
-                    searchStart,
-                    searchEnd,
-                    4096);
-            for (const SearchMatch& match : matches) {
-                if (match.offset + match.length
-                        <= sliceStart
-                    || match.offset >= sliceEnd
-                    || (match.offset
-                            == lastDecorationOffset
-                        && match.length
-                            == lastDecorationLength)) {
-                    continue;
-                }
-                TextDecoration decoration;
-                decoration.offset = match.offset;
-                decoration.length = match.length;
-                decoration.kind =
-                    m_hasCurrentMatch
-                        && m_currentMatch.offset
-                            == match.offset
-                        && m_currentMatch.length
-                            == match.length
-                    ? DecorationKind::CurrentSearchMatch
-                    : DecorationKind::SearchMatch;
-                decorations.append(decoration);
-                lastDecorationOffset = match.offset;
-                lastDecorationLength = match.length;
-            }
+            TextDecoration decoration;
+            decoration.offset = match.offset;
+            decoration.length = match.length;
+            decoration.kind =
+                m_hasCurrentMatch
+                    && m_currentMatch.offset
+                        == match.offset
+                    && m_currentMatch.length
+                        == match.length
+                ? DecorationKind::CurrentSearchMatch
+                : DecorationKind::SearchMatch;
+            decorations.append(decoration);
         }
         m_session.m_decorationStore->replace(
             DecorationSource::Search,
-            layout.documentRevision,
+            documentRevision,
             decorations);
         m_visibleQuery = m_query;
-        m_visibleRevision = layout.documentRevision;
+        m_visibleRevision = documentRevision;
         m_visibleStart = visibleStart;
         m_visibleEnd = visibleEnd;
     }
@@ -289,11 +267,14 @@ EditorSession::EditorSession(QObject* parent,
     : QObject(parent)
     , m_document(new DocumentModel)
     , m_cursor(new EditorCursor(*m_document))
-    , m_viewConfig(new EditorViewConfig)
-    , m_viewLayout(new EditorViewLayout(
-          *m_document, m_viewConfig->layout))
-    , m_parserService(new ParserService)
+    , m_viewLayout(new EditorViewLayout(*m_document))
     , m_decorationStore(new TextDecorationStore)
+    , m_lineModel(new EditorLineWindowModel(
+          *m_document,
+          *m_cursor,
+          *m_viewLayout,
+          *m_decorationStore,
+          this))
     , m_findTarget(new SessionFindTarget(*this))
     , m_clipboard(clipboard)
 {
@@ -307,13 +288,15 @@ EditorSession::EditorSession(QObject* parent,
             this, &EditorSession::selectionChanged);
     connect(m_cursor.get(), &EditorCursor::changed, this, [this]() {
         ensureCursorVisible();
+        emit activeLineChanged();
         emit frameInvalidated();
-        emit inputMethodStateChanged();
     });
     connect(this, &EditorSession::cursorChanged,
             this, &EditorSession::scrollSummaryChanged);
     connect(this, &EditorSession::scrollChanged,
             this, &EditorSession::scrollSummaryChanged);
+    connect(this, &EditorSession::frameInvalidated,
+            this, &EditorSession::scheduleLinePresentationRefresh);
 }
 
 EditorSession::~EditorSession()
@@ -339,10 +322,9 @@ bool EditorSession::initialize(LoadedDocument loaded)
         return false;
     }
     m_cursor->setPosition(0);
-    m_preeditText.clear();
-    m_preeditCursor = 0;
     m_viewLayout->reset();
     emit scrollChanged();
+    emit activeLineChanged();
     emit frameInvalidated();
     return true;
 }
@@ -373,6 +355,9 @@ void EditorSession::markSaved(int savedRevision, int savedContentStateId)
 const DocumentModel* EditorSession::document() const { return m_document.get(); }
 EditorCursor* EditorSession::cursor() { return m_cursor.get(); }
 const EditorCursor* EditorSession::cursor() const { return m_cursor.get(); }
+QObject* EditorSession::lineModel() const { return m_lineModel.get(); }
+int EditorSession::cursorLine() const { return m_cursor->line(); }
+int EditorSession::cursorColumn() const { return m_cursor->column(); }
 #ifdef QT_TESTLIB_LIB
 TextDecorationStore* EditorSession::decorationStore()
 {
@@ -387,80 +372,13 @@ EditorViewLayout* EditorSession::viewLayoutForTests()
 {
     return m_viewLayout.get();
 }
+EditorLineWindowModel* EditorSession::lineWindowModelForTests()
+{
+    return m_lineModel.get();
+}
 bool EditorSession::canUndo() const { return m_document->canUndo(); }
 bool EditorSession::canRedo() const { return m_document->canRedo(); }
 #endif
-
-RenderFrame EditorSession::buildRenderFrame(
-    const QRectF& exposedRect,
-    qreal devicePixelRatio)
-{
-    if (QThread::currentThread() != thread()) {
-        if (!m_renderThreadViolationReported.exchange(
-                true, std::memory_order_relaxed)) {
-            QMetaObject::invokeMethod(
-                this,
-                [this]() {
-                    emit errorOccurred(EditorErrorCode::WrongThread);
-                },
-                Qt::QueuedConnection);
-        }
-        RenderFrame fallback;
-        fallback.exposedRect = exposedRect;
-        fallback.textClipRect = exposedRect;
-        fallback.devicePixelRatio =
-            devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
-        return fallback;
-    }
-    const EditorLayoutSnapshot layout =
-        m_viewLayout->prepareLayout(
-            m_preeditText,
-            m_preeditCursor);
-    prepareVisibleHighlights(layout);
-
-    EditorViewState state;
-    state.cursorOffset = m_cursor->position();
-    state.selection = m_cursor->selection();
-    // Syntax highlighting is intentionally disabled until NC parsing
-    // becomes an active product requirement.
-    // state.decorations =
-    //     m_decorationStore->decorationsInRange(
-    //         DecorationSource::Syntax,
-    //         layout.visibleStartOffset,
-    //         layout.visibleEndOffset,
-    //         layout.documentRevision);
-    state.decorations =
-        m_decorationStore->decorationsInRange(
-            DecorationSource::Search,
-            layout.visibleStartOffset,
-            layout.visibleEndOffset,
-            layout.documentRevision);
-
-    return composeRenderFrame(
-        layout,
-        state,
-        *m_viewConfig,
-        exposedRect,
-        devicePixelRatio);
-}
-
-QRectF EditorSession::inputMethodCursorRect() const
-{
-    return m_viewLayout->prepareLayout(
-        m_preeditText,
-        m_preeditCursor).preeditCursorRect(
-            m_cursor->position());
-}
-
-QFont EditorSession::editorFont() const
-{
-    return m_viewLayout->editorFont();
-}
-
-int EditorSession::positionAt(const QPointF& point) const
-{
-    return m_viewLayout->prepareLayout().offsetAtViewPoint(point);
-}
 
 void EditorSession::setViewportSize(const QSizeF& size)
 {
@@ -473,36 +391,6 @@ void EditorSession::setViewportSize(const QSizeF& size)
 void EditorSession::updateVisibleRange()
 {
     m_viewLayout->updateVisibleRange();
-}
-
-void EditorSession::prepareVisibleHighlights()
-{
-    prepareVisibleHighlights(m_viewLayout->prepareLayout(
-        m_preeditText, m_preeditCursor));
-}
-
-void EditorSession::prepareVisibleHighlights(
-    const EditorLayoutSnapshot& layout)
-{
-    // Syntax parsing remains compiled but is intentionally disconnected
-    // from the active rendering path for now.
-    // QVector<TextDecoration> syntaxDecorations;
-    // for (const PreparedLine& line : layout.lines) {
-    //     if (line.visibleText.isEmpty()) {
-    //         continue;
-    //     }
-    //     const int textOffset =
-    //         line.lineStartOffset + line.firstColumn;
-    //     syntaxDecorations += m_parserService->parseVisibleText(
-    //         textOffset,
-    //         line.visibleText);
-    // }
-    // m_decorationStore->replace(
-    //     DecorationSource::Syntax,
-    //     layout.documentRevision,
-    //     syntaxDecorations);
-    m_decorationStore->clear(DecorationSource::Syntax);
-    m_findTarget->prepareVisibleDecorations(layout);
 }
 
 void EditorSession::insertText(const QString& text)
@@ -677,67 +565,6 @@ void EditorSession::replaceRanges(const QVector<QPair<int, int>>& ranges,
         after));
 }
 
-void EditorSession::moveCursorPageUp(bool select)
-{
-    Q_UNUSED(select);
-    const int lines = std::max(1, static_cast<int>(
-        m_viewLayout->viewportSize().height() / m_viewLayout->lineHeight()));
-    m_cursor->moveByLines(-lines, SelectionMode::Move);
-}
-
-void EditorSession::moveCursorPageDown(bool select)
-{
-    Q_UNUSED(select);
-    const int lines = std::max(1, static_cast<int>(
-        m_viewLayout->viewportSize().height() / m_viewLayout->lineHeight()));
-    m_cursor->moveByLines(lines, SelectionMode::Move);
-}
-
-void EditorSession::setCursorFromPoint(const QPointF& point, bool select)
-{
-    if (!m_enabled) {
-        return;
-    }
-    Q_UNUSED(select);
-    m_cursor->setPosition(positionAt(point),
-                          SelectionMode::Move);
-}
-
-bool EditorSession::updateSelectionFromPoint(const QPointF& point)
-{
-    if (!m_enabled || !m_multiSelectMode) {
-        return false;
-    }
-    const int anchor = m_cursor->anchor();
-    const int requested = positionAt(point);
-    const int maximumSelection = EditorLimits::maximumSelectionQChars();
-    const int target = std::max(anchor - maximumSelection,
-                                std::min(anchor + maximumSelection,
-                                         requested));
-    m_cursor->setPosition(target, SelectionMode::Extend);
-    if (target != requested) {
-        return false;
-    }
-    constexpr qreal Margin = 28.0;
-    qreal dx = 0.0;
-    qreal dy = 0.0;
-    const QSizeF viewport = m_viewLayout->viewportSize();
-    if (point.x() < Margin) {
-        dx = -24.0;
-    } else if (point.x() > viewport.width() - Margin) {
-        dx = 24.0;
-    }
-    if (point.y() < Margin) {
-        dy = -24.0;
-    } else if (point.y() > viewport.height() - Margin) {
-        dy = 24.0;
-    }
-    if (dx != 0.0 || dy != 0.0) {
-        scrollBy(dx, dy);
-    }
-    return true;
-}
-
 void EditorSession::scrollBy(qreal dx, qreal dy)
 {
     if (!m_enabled) {
@@ -757,41 +584,6 @@ void EditorSession::setScroll(qreal x, qreal y)
         notifyViewportChanged();
     }
 }
-
-void EditorSession::setPreeditText(const QString& text, int cursorPosition)
-{
-    if (!m_enabled && !text.isEmpty()) {
-        return;
-    }
-    m_preeditText = text;
-    m_preeditCursor = std::max(0, std::min(cursorPosition, text.length()));
-    emit frameInvalidated();
-    emit inputMethodStateChanged();
-}
-
-void EditorSession::commitInputMethodText(const QString& text,
-                                          int replacementStart,
-                                          int replacementLength)
-{
-    const SelectionRange before = m_cursor->snapshot().selection;
-    int offset = before.start();
-    int removedLength = before.end() - before.start();
-    if (replacementStart != 0 || replacementLength > 0 || before.isEmpty()) {
-        const qint64 requestedOffset = static_cast<qint64>(before.cursorOffset())
-            + replacementStart;
-        offset = static_cast<int>(std::max<qint64>(
-            0, std::min<qint64>(requestedOffset, m_document->length())));
-        removedLength = std::max(0, std::min(replacementLength,
-                                             m_document->length() - offset));
-    }
-    setPreeditText(QString(), 0);
-    if (!text.isEmpty() || removedLength > 0) {
-        replaceRange(offset, removedLength, text);
-    }
-}
-
-QString EditorSession::preeditText() const { return m_preeditText; }
-int EditorSession::preeditCursor() const { return m_preeditCursor; }
 
 bool EditorSession::multiSelectMode() const { return m_multiSelectMode; }
 
@@ -819,9 +611,6 @@ void EditorSession::setEnabled(bool enabled)
         return;
     }
     m_enabled = enabled;
-    if (!enabled) {
-        setPreeditText(QString(), 0);
-    }
     emit interactionEnabledChanged();
 }
 
@@ -877,6 +666,213 @@ QString EditorSession::scrollSummary() const
         .arg(currentLine)
         .arg(m_document->lineCount())
         .arg(percent);
+}
+
+QString EditorSession::activeLineText() const
+{
+    return m_document->lineText(m_cursor->line());
+}
+
+int EditorSession::activeLineStartOffset() const
+{
+    return m_document->lineStartOffset(m_cursor->line());
+}
+
+int EditorSession::activeLineSelectionStart() const
+{
+    const int lineStart = activeLineStartOffset();
+    const int lineEnd = m_document->lineEndOffset(m_cursor->line());
+    return std::max(
+        0,
+        std::min(lineEnd, m_cursor->selectionStart()) - lineStart);
+}
+
+int EditorSession::activeLineSelectionEnd() const
+{
+    const int lineStart = activeLineStartOffset();
+    const int lineEnd = m_document->lineEndOffset(m_cursor->line());
+    return std::max(
+        0,
+        std::min(lineEnd, m_cursor->selectionEnd()) - lineStart);
+}
+
+qreal EditorSession::lineHeight() const
+{
+    return m_viewLayout->lineHeight();
+}
+
+qreal EditorSession::horizontalScrollPixels() const
+{
+    return m_viewLayout->scrollX();
+}
+
+void EditorSession::setViewportGeometry(qreal width, qreal height)
+{
+    setViewportSize(QSizeF(
+        std::max<qreal>(0.0, width),
+        std::max<qreal>(0.0, height)));
+}
+
+void EditorSession::scrollByPixels(qreal dx, qreal dy)
+{
+    scrollBy(dx, dy);
+}
+
+void EditorSession::setCursorAtLineColumn(
+    int line,
+    int column,
+    bool extend)
+{
+    if (!m_enabled || m_document->lineCount() <= 0) {
+        return;
+    }
+    line = std::max(
+        0,
+        std::min(line, m_document->lineCount() - 1));
+    int target =
+        m_document->offsetFromLineColumn(line, column);
+    SelectionMode mode = SelectionMode::Move;
+    if (extend && m_multiSelectMode) {
+        const int anchor = m_cursor->anchor();
+        const int maximum =
+            EditorLimits::maximumSelectionQChars();
+        target = std::max(
+            anchor - maximum,
+            std::min(anchor + maximum, target));
+        mode = SelectionMode::Extend;
+    }
+    m_cursor->setPosition(target, mode);
+}
+
+bool EditorSession::applyActiveLineEdit(
+    const QString& previousText,
+    const QString& nextText,
+    int cursorColumn)
+{
+    if (!m_enabled
+        || m_multiSelectMode
+        || nextText.contains(QLatin1Char('\n'))
+        || nextText.contains(QLatin1Char('\r'))
+        || previousText != activeLineText()) {
+        return false;
+    }
+    if (previousText == nextText) {
+        setCursorAtLineColumn(
+            m_cursor->line(), cursorColumn, false);
+        return true;
+    }
+
+    int prefix = 0;
+    const int commonLength = std::min(
+        previousText.length(), nextText.length());
+    while (prefix < commonLength
+           && previousText.at(prefix)
+               == nextText.at(prefix)) {
+        ++prefix;
+    }
+    int suffix = 0;
+    while (suffix < commonLength - prefix
+           && previousText.at(
+                  previousText.length() - suffix - 1)
+               == nextText.at(
+                  nextText.length() - suffix - 1)) {
+        ++suffix;
+    }
+
+    const int line = m_cursor->line();
+    const int offset =
+        activeLineStartOffset() + prefix;
+    const int removedLength =
+        previousText.length() - prefix - suffix;
+    const QString insertedText =
+        nextText.mid(
+            prefix,
+            nextText.length() - prefix - suffix);
+    const int revisionBefore = m_document->revision();
+    replaceRange(
+        offset,
+        removedLength,
+        insertedText);
+    if (m_document->revision() == revisionBefore) {
+        return false;
+    }
+    setCursorAtLineColumn(line, cursorColumn, false);
+    return true;
+}
+
+void EditorSession::moveCursorLeft()
+{
+    if (m_enabled) {
+        m_cursor->moveLeft();
+    }
+}
+
+void EditorSession::moveCursorRight()
+{
+    if (m_enabled) {
+        m_cursor->moveRight();
+    }
+}
+
+void EditorSession::moveCursorUp()
+{
+    if (m_enabled) {
+        m_cursor->moveUp();
+    }
+}
+
+void EditorSession::moveCursorDown()
+{
+    if (m_enabled) {
+        m_cursor->moveDown();
+    }
+}
+
+void EditorSession::moveCursorToLineStart()
+{
+    if (m_enabled) {
+        m_cursor->moveToLineStart();
+    }
+}
+
+void EditorSession::moveCursorToLineEnd()
+{
+    if (m_enabled) {
+        m_cursor->moveToLineEnd();
+    }
+}
+
+void EditorSession::moveCursorPageUp()
+{
+    if (!m_enabled) {
+        return;
+    }
+    const int lines = std::max(
+        1,
+        static_cast<int>(
+            m_viewLayout->viewportSize().height()
+            / m_viewLayout->lineHeight()));
+    m_cursor->moveByLines(
+        -lines, SelectionMode::Move);
+}
+
+void EditorSession::moveCursorPageDown()
+{
+    if (!m_enabled) {
+        return;
+    }
+    const int lines = std::max(
+        1,
+        static_cast<int>(
+            m_viewLayout->viewportSize().height()
+            / m_viewLayout->lineHeight()));
+    m_cursor->moveByLines(
+        lines, SelectionMode::Move);
+}
+
+void EditorSession::insertLineBreak()
+{
+    insertText(QStringLiteral("\n"));
 }
 
 void EditorSession::copySelection()
@@ -982,6 +978,7 @@ void EditorSession::finishEdit(const EditResult& result)
     m_viewLayout->updateVisibleRange();
     emit historyChanged();
     emit scrollChanged();
+    emit activeLineChanged();
     emit frameInvalidated();
 }
 
@@ -1015,7 +1012,42 @@ void EditorSession::notifyViewportChanged()
 {
     emit scrollChanged();
     emit frameInvalidated();
-    emit inputMethodStateChanged();
+}
+
+void EditorSession::scheduleLinePresentationRefresh()
+{
+    if (m_lineRefreshPending) {
+        return;
+    }
+    m_lineRefreshPending = true;
+    QTimer::singleShot(
+        0,
+        this,
+        [this]() {
+            refreshLinePresentation();
+        });
+}
+
+void EditorSession::refreshLinePresentation()
+{
+    m_lineRefreshPending = false;
+    const int firstLine = std::max(
+        0,
+        std::min(
+            m_document->lineCount() - 1,
+            m_viewLayout->firstVisibleLine()));
+    const int lastLine = std::min(
+        m_document->lineCount() - 1,
+        m_viewLayout->lastVisibleLine());
+    const int visibleStart =
+        m_document->lineStartOffset(firstLine);
+    const int visibleEnd =
+        m_document->lineEndOffset(lastLine);
+    m_findTarget->prepareVisibleDecorations(
+        visibleStart,
+        visibleEnd,
+        m_document->revision());
+    m_lineModel->refresh();
 }
 
 QString EditorSession::normalizeLineEndings(const QString& text)

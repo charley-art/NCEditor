@@ -39,6 +39,8 @@ QString EditorErrorUtil::toText(EditorErrorCode code)
         return QStringLiteral("文件大小超过 100 MiB 限制。");
     case EditorErrorCode::DocumentTooLarge:
         return QStringLiteral("文档内容超过 48 Mi 个字符限制。");
+    case EditorErrorCode::LineTooLong:
+        return QStringLiteral("文件格式错误：单行超过 16,384 个字符。");
     case EditorErrorCode::LineLimitExceeded:
         return QStringLiteral("文档行数超过 5,000,000 行限制。");
     case EditorErrorCode::PositionLimitExceeded:

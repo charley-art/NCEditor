@@ -7,7 +7,6 @@ INCLUDEPATH += $$EDITOR_CORE_ROOT/src
 SOURCES += \
     $$EDITOR_CORE_ROOT/src/workspace/EditorWorkspace.cpp \
     $$EDITOR_CORE_ROOT/src/session/EditorSession.cpp \
-    $$EDITOR_CORE_ROOT/src/qmlitems/EditorViewItem.cpp \
     $$EDITOR_CORE_ROOT/src/io/DocumentIO.cpp \
     $$EDITOR_CORE_ROOT/src/document/DocumentModel.cpp \
     $$EDITOR_CORE_ROOT/src/document/PersistentRope.cpp \
@@ -19,8 +18,7 @@ SOURCES += \
     $$EDITOR_CORE_ROOT/src/commands/EditCommand.cpp \
     $$EDITOR_CORE_ROOT/src/commands/UndoManager.cpp \
     $$EDITOR_CORE_ROOT/src/layout/EditorViewLayout.cpp \
-    $$EDITOR_CORE_ROOT/src/rendering/RenderFrame.cpp \
-    $$EDITOR_CORE_ROOT/src/rendering/Renderer.cpp \
+    $$EDITOR_CORE_ROOT/src/presentation/EditorLineWindowModel.cpp \
     $$EDITOR_CORE_ROOT/src/decorations/TextDecorationStore.cpp \
     $$EDITOR_CORE_ROOT/src/parsing/ParserService.cpp \
     $$EDITOR_CORE_ROOT/src/search/SearchEngine.cpp \
@@ -29,7 +27,6 @@ SOURCES += \
 HEADERS += \
     $$EDITOR_CORE_ROOT/src/workspace/EditorWorkspace.h \
     $$EDITOR_CORE_ROOT/src/session/EditorSession.h \
-    $$EDITOR_CORE_ROOT/src/qmlitems/EditorViewItem.h \
     $$EDITOR_CORE_ROOT/src/io/DocumentIO.h \
     $$EDITOR_CORE_ROOT/src/io/DocumentTransfer.h \
     $$EDITOR_CORE_ROOT/src/document/DocumentModel.h \
@@ -44,8 +41,7 @@ HEADERS += \
     $$EDITOR_CORE_ROOT/src/commands/EditCommand.h \
     $$EDITOR_CORE_ROOT/src/commands/UndoManager.h \
     $$EDITOR_CORE_ROOT/src/layout/EditorViewLayout.h \
-    $$EDITOR_CORE_ROOT/src/rendering/RenderFrame.h \
-    $$EDITOR_CORE_ROOT/src/rendering/Renderer.h \
+    $$EDITOR_CORE_ROOT/src/presentation/EditorLineWindowModel.h \
     $$EDITOR_CORE_ROOT/src/decorations/TextDecoration.h \
     $$EDITOR_CORE_ROOT/src/decorations/TextDecorationStore.h \
     $$EDITOR_CORE_ROOT/src/parsing/ParserService.h \

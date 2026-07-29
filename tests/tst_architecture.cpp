@@ -49,11 +49,11 @@ private slots:
     void editCommandDoesNotMutateUntilExecuted();
     void failedCommandLeavesDocumentAndHistoryUnchanged();
     void failedRedoStaysAvailable();
-    void rendererHeaderHasNoBusinessDependencies();
-    void rendererPaintConsumesPreparedRenderFrame();
-    void renderFrameComposerOwnsSemanticConversion();
-    void sessionUsesSnapshotRenderPipeline();
-    void editorViewPublishesFrameBeforeRenderThreadPaint();
+    void lineWindowModelHasBoundedPresentationResponsibility();
+    void qmlViewUsesNativeWindowedComponents();
+    void sessionHasNoCustomRenderPipeline();
+    void runtimeBuildExcludesPaintedEditor();
+    void mainDoesNotRegisterPaintedEditor();
     void persistentRopeRemainsAQtSignalFreeStoragePrimitive();
     void persistentRopeDoesNotCacheViewGeometry();
     void parserReturnsDetachedDecorations();
@@ -74,9 +74,19 @@ private slots:
 void ArchitectureTests::documentCapacityRejectsOversizedInitialization()
 {
     DocumentModel document;
-    LoadedDocument loaded = makeLoadedDocument(QString(
-        static_cast<int>(EditorLimits::MaximumDocumentQChars) + 1,
-        QLatin1Char('A')));
+    QString oversized;
+    oversized.reserve(
+        static_cast<int>(EditorLimits::MaximumDocumentQChars) + 1);
+    const QString row(
+        EditorLimits::MaximumLineQChars,
+        QLatin1Char('A'));
+    while (oversized.length()
+           <= EditorLimits::MaximumDocumentQChars) {
+        oversized += row;
+        oversized += QLatin1Char('\n');
+    }
+    LoadedDocument loaded =
+        makeLoadedDocument(std::move(oversized));
     const EditorErrorCode error =
         document.initialize(std::move(loaded));
     QCOMPARE(error, EditorErrorCode::DocumentTooLarge);
@@ -264,121 +274,93 @@ void ArchitectureTests::failedRedoStaysAvailable()
     QCOMPARE(history.redoCommandCount(), 1);
 }
 
-void ArchitectureTests::rendererHeaderHasNoBusinessDependencies()
+void ArchitectureTests::lineWindowModelHasBoundedPresentationResponsibility()
 {
-    const QString headerPath = QFINDTESTDATA("../src/rendering/Renderer.h");
-    QVERIFY2(!headerPath.isEmpty(), "Renderer.h test data was not found");
+    const QString headerPath =
+        QFINDTESTDATA("../src/presentation/EditorLineWindowModel.h");
+    QVERIFY2(!headerPath.isEmpty(),
+             "EditorLineWindowModel.h test data was not found");
     QFile header(headerPath);
     QVERIFY(header.open(QIODevice::ReadOnly));
     const QByteArray contents = header.readAll();
     const QList<QByteArray> forbidden = {
-        "DocumentModel", "EditorCursor", "SearchState",
-        "CurrentFindSession", "FindTarget",
-        "HighlightStore", "TextDecorationStore", "EditorSession",
-        "EditorViewLayout", "TextDecoration", "SelectionRange"
+        "QQuickItem", "QQuickPaintedItem", "QPainter",
+        "QTextDocument", "WorkspaceTaskManager",
+        "CurrentFindSession", "EditorWorkspace"
     };
     for (const QByteArray& name : forbidden) {
         QVERIFY2(!contents.contains(name), name.constData());
     }
+    QVERIFY(contents.contains("QAbstractListModel"));
+    QVERIFY(contents.contains("QVector<LineData> m_lines"));
 }
 
-void ArchitectureTests::rendererPaintConsumesPreparedRenderFrame()
+void ArchitectureTests::qmlViewUsesNativeWindowedComponents()
 {
-    const QString sourcePath =
-        QFINDTESTDATA("../src/rendering/Renderer.cpp");
-    QVERIFY2(!sourcePath.isEmpty(), "Renderer.cpp test data was not found");
-    QFile source(sourcePath);
-    QVERIFY(source.open(QIODevice::ReadOnly));
-    const QByteArray contents = source.readAll();
-    const QList<QByteArray> forbidden = {
-        "DocumentModel", "EditorCursor", "SearchState",
-        "CurrentFindSession", "FindTarget",
-        "TextDecorationStore", "TextDisplay",
-        "new QTextLayout", "QTextLayout layout("
-    };
-    for (const QByteArray& name : forbidden) {
-        QVERIFY2(!contents.contains(name), name.constData());
-    }
-    QVERIFY(contents.contains("drawGlyphRuns"));
-    QVERIFY(!contents.contains("QTextLayout"));
-    QVERIFY(contents.contains("paintBackground"));
-    QVERIFY(contents.contains("paintUnderlays"));
-    QVERIFY(contents.contains("paintGutter"));
-    QVERIFY(contents.contains("paintTextLines"));
-    QVERIFY(contents.contains("paintOverlays"));
-    QVERIFY(contents.contains("paintCaret"));
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QVERIFY2(!qmlPath.isEmpty(),
+             "EditorLineView.qml test data was not found");
+    QFile qml(qmlPath);
+    QVERIFY(qml.open(QIODevice::ReadOnly));
+    const QByteArray contents = qml.readAll();
+    QVERIFY(contents.contains("ListView {"));
+    QVERIFY(contents.contains("model: root.session"));
+    QVERIFY(contents.contains("TextEdit {"));
+    QVERIFY(contents.contains("objectName: \"activeEditor\""));
+    QVERIFY(contents.contains("cacheBuffer: height"));
+    QVERIFY(!contents.contains("EditorViewItem"));
+    QVERIFY(!contents.contains("Canvas"));
 }
 
-void ArchitectureTests::renderFrameComposerOwnsSemanticConversion()
+void ArchitectureTests::sessionHasNoCustomRenderPipeline()
 {
-    const QString sourcePath =
-        QFINDTESTDATA("../src/rendering/RenderFrame.cpp");
-    QVERIFY2(!sourcePath.isEmpty(), "RenderFrame.cpp test data was not found");
-    QFile source(sourcePath);
-    QVERIFY(source.open(QIODevice::ReadOnly));
-    const QByteArray contents = source.readAll();
-    const QList<QByteArray> forbidden = {
-        "DocumentModel", "EditorCursor", "SearchState",
-        "CurrentFindSession", "FindTarget",
-        "TextDecorationStore", "EditorSession"
-    };
-    for (const QByteArray& name : forbidden) {
-        QVERIFY2(!contents.contains(name), name.constData());
-    }
-    QVERIFY(contents.contains("composeRenderFrame"));
-    QVERIFY(contents.contains("layout.rectsForRange"));
-    QVERIFY(contents.contains("prepareGlyphRuns"));
-}
-
-void ArchitectureTests::sessionUsesSnapshotRenderPipeline()
-{
-    const QString sourcePath =
-        QFINDTESTDATA("../src/session/EditorSession.cpp");
     const QString headerPath =
         QFINDTESTDATA("../src/session/EditorSession.h");
-    QVERIFY(!sourcePath.isEmpty());
     QVERIFY(!headerPath.isEmpty());
-
-    QFile source(sourcePath);
-    QVERIFY(source.open(QIODevice::ReadOnly));
-    const QByteArray sourceContents = source.readAll();
-    QVERIFY(sourceContents.contains("prepareLayout"));
-    QVERIFY(sourceContents.contains("composeRenderFrame"));
-    QVERIFY(sourceContents.contains("EditorSession::buildRenderFrame"));
-    QVERIFY(!sourceContents.contains("EditorSession::render"));
-    QVERIFY(!sourceContents.contains("buildRenderContext"));
-    QVERIFY(!sourceContents.contains("RenderContext context"));
 
     QFile header(headerPath);
     QVERIFY(header.open(QIODevice::ReadOnly));
-    QVERIFY(!header.readAll().contains("buildRenderContext"));
+    const QByteArray contents = header.readAll();
+    QVERIFY(contents.contains(
+        "std::unique_ptr<EditorLineWindowModel> m_lineModel"));
+    QVERIFY(!contents.contains("RenderFrame"));
+    QVERIFY(!contents.contains("Renderer"));
+    QVERIFY(!contents.contains("buildRenderFrame"));
+    QVERIFY(!contents.contains("setPreeditText"));
 }
 
-void ArchitectureTests::editorViewPublishesFrameBeforeRenderThreadPaint()
+void ArchitectureTests::runtimeBuildExcludesPaintedEditor()
 {
-    const QString sourcePath =
-        QFINDTESTDATA("../src/qmlitems/EditorViewItem.cpp");
-    QVERIFY2(!sourcePath.isEmpty(), "EditorViewItem.cpp test data was not found");
-    QFile source(sourcePath);
-    QVERIFY(source.open(QIODevice::ReadOnly));
-    const QByteArray contents = source.readAll();
+    const QStringList buildFiles = {
+        QFINDTESTDATA("../CMakeLists.txt"),
+        QFINDTESTDATA("../editor_core.pri")
+    };
+    for (const QString& path : buildFiles) {
+        QVERIFY(!path.isEmpty());
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray contents = file.readAll();
+        QVERIFY2(!contents.contains("EditorViewItem"),
+                 qPrintable(path));
+        QVERIFY2(!contents.contains("RenderFrame"),
+                 qPrintable(path));
+        QVERIFY2(!contents.contains("Renderer.cpp"),
+                 qPrintable(path));
+    }
+}
 
-    const int paintStart = contents.indexOf(
-        "void EditorViewItem::paint");
-    const int paintEnd = contents.indexOf(
-        "void EditorViewItem::scheduleFrameRefresh", paintStart);
-    QVERIFY(paintStart >= 0);
-    QVERIFY(paintEnd > paintStart);
-    const QByteArray paintBody =
-        contents.mid(paintStart, paintEnd - paintStart);
-    QVERIFY(paintBody.contains("m_publishedFrame"));
-    QVERIFY(paintBody.contains("renderer.paint"));
-    QVERIFY(!paintBody.contains("m_session"));
-    QVERIFY(!paintBody.contains("boundingRect"));
-    QVERIFY(!paintBody.contains("window()"));
-
-    QVERIFY(contents.contains("QQuickPaintedItem::Image"));
-    QVERIFY(contents.contains("m_session->buildRenderFrame"));
+void ArchitectureTests::mainDoesNotRegisterPaintedEditor()
+{
+    const QString mainPath =
+        QFINDTESTDATA("../src/main.cpp");
+    QVERIFY(!mainPath.isEmpty());
+    QFile file(mainPath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray contents = file.readAll();
+    QVERIFY(!contents.contains("qmlRegisterType"));
+    QVERIFY(!contents.contains("EditorViewItem"));
+    QVERIFY(!contents.contains("QSG_RENDER_LOOP"));
 }
 
 void ArchitectureTests::persistentRopeRemainsAQtSignalFreeStoragePrimitive()

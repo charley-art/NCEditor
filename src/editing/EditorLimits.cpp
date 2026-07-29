@@ -9,6 +9,7 @@ constexpr qint64 EditorLimits::MaximumDocumentQChars;
 constexpr qint64 EditorLimits::MaximumInteractiveQChars;
 constexpr qint64 EditorLimits::MaximumClipboardQChars;
 constexpr int EditorLimits::MaximumSearchQueryLength;
+constexpr int EditorLimits::MaximumLineQChars;
 constexpr int EditorLimits::MaximumLineCount;
 constexpr int EditorLimits::MaximumRopeNodeCount;
 constexpr int EditorLimits::MaximumUndoCommandCount;

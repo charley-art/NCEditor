@@ -5,12 +5,9 @@
 
 #include <QObject>
 #include <QPair>
-#include <QPointF>
-#include <QRectF>
 #include <QSizeF>
 #include <QVector>
 
-#include <atomic>
 #include <memory>
 
 class DocumentModel;
@@ -18,16 +15,12 @@ class EditorClipboard;
 class EditCommand;
 enum class EditDirection;
 class EditorCursor;
+class EditorLineWindowModel;
 class EditorViewLayout;
 class FindTarget;
-class ParserService;
-class QFont;
 class EditorWorkspace;
 class TextDecorationStore;
-struct EditorLayoutSnapshot;
-struct EditorViewConfig;
 struct EditResult;
-struct RenderFrame;
 
 class EditorSession : public QObject {
     Q_OBJECT
@@ -36,8 +29,17 @@ class EditorSession : public QObject {
     Q_PROPERTY(bool dirty READ isDirty NOTIFY dirtyChanged)
     Q_PROPERTY(bool enabled READ isEnabled NOTIFY interactionEnabledChanged)
     Q_PROPERTY(EditorCursor* cursor READ cursor CONSTANT)
+    Q_PROPERTY(QObject* lineModel READ lineModel CONSTANT)
+    Q_PROPERTY(int cursorLine READ cursorLine NOTIFY cursorChanged)
+    Q_PROPERTY(int cursorColumn READ cursorColumn NOTIFY cursorChanged)
     Q_PROPERTY(bool multiSelectMode READ multiSelectMode WRITE setMultiSelectMode NOTIFY multiSelectModeChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
+    Q_PROPERTY(QString activeLineText READ activeLineText NOTIFY activeLineChanged)
+    Q_PROPERTY(int activeLineStartOffset READ activeLineStartOffset NOTIFY activeLineChanged)
+    Q_PROPERTY(int activeLineSelectionStart READ activeLineSelectionStart NOTIFY selectionChanged)
+    Q_PROPERTY(int activeLineSelectionEnd READ activeLineSelectionEnd NOTIFY selectionChanged)
+    Q_PROPERTY(qreal lineHeight READ lineHeight CONSTANT)
+    Q_PROPERTY(qreal horizontalScrollPixels READ horizontalScrollPixels NOTIFY scrollChanged)
     Q_PROPERTY(qreal verticalScrollPosition READ verticalScrollPosition WRITE setVerticalScrollPosition NOTIFY scrollChanged)
     Q_PROPERTY(qreal verticalScrollSize READ verticalScrollSize NOTIFY scrollChanged)
     Q_PROPERTY(qreal horizontalScrollPosition READ horizontalScrollPosition WRITE setHorizontalScrollPosition NOTIFY scrollChanged)
@@ -66,45 +68,32 @@ public:
     const DocumentModel* document() const;
     EditorCursor* cursor();
     const EditorCursor* cursor() const;
+    QObject* lineModel() const;
+    int cursorLine() const;
+    int cursorColumn() const;
 #ifdef QT_TESTLIB_LIB
     TextDecorationStore* decorationStore();
     FindTarget* findTargetForTests() const;
     DocumentModel* mutableDocumentForTests();
     EditorViewLayout* viewLayoutForTests();
+    EditorLineWindowModel* lineWindowModelForTests();
     bool canUndo() const;
     bool canRedo() const;
 #endif
 
-    RenderFrame buildRenderFrame(const QRectF& exposedRect,
-                                 qreal devicePixelRatio);
-    QRectF inputMethodCursorRect() const;
-    QFont editorFont() const;
-    int positionAt(const QPointF& point) const;
     void setViewportSize(const QSizeF& size);
     void updateVisibleRange();
-    void prepareVisibleHighlights();
 
     void insertText(const QString& text);
-    void deleteBackward();
-    void deleteForward();
+    Q_INVOKABLE void deleteBackward();
+    Q_INVOKABLE void deleteForward();
 #ifdef QT_TESTLIB_LIB
     void replaceRange(int offset, int length, const QString& text);
     void replaceRanges(const QVector<QPair<int, int>>& ranges, const QString& text);
 #endif
 
-    void moveCursorPageUp(bool select);
-    void moveCursorPageDown(bool select);
-    void setCursorFromPoint(const QPointF& point, bool select);
-    bool updateSelectionFromPoint(const QPointF& point);
     void scrollBy(qreal dx, qreal dy);
     void setScroll(qreal x, qreal y);
-
-    void setPreeditText(const QString& text, int cursorPosition);
-    void commitInputMethodText(const QString& text,
-                               int replacementStart,
-                               int replacementLength);
-    QString preeditText() const;
-    int preeditCursor() const;
 
     bool multiSelectMode() const;
     void setMultiSelectMode(bool enabled);
@@ -118,7 +107,30 @@ public:
     void setHorizontalScrollPosition(qreal position);
     qreal horizontalScrollSize() const;
     QString scrollSummary() const;
+    QString activeLineText() const;
+    int activeLineStartOffset() const;
+    int activeLineSelectionStart() const;
+    int activeLineSelectionEnd() const;
+    qreal lineHeight() const;
+    qreal horizontalScrollPixels() const;
 
+    Q_INVOKABLE void setViewportGeometry(qreal width, qreal height);
+    Q_INVOKABLE void scrollByPixels(qreal dx, qreal dy);
+    Q_INVOKABLE void setCursorAtLineColumn(
+        int line, int column, bool extend);
+    Q_INVOKABLE bool applyActiveLineEdit(
+        const QString& previousText,
+        const QString& nextText,
+        int cursorColumn);
+    Q_INVOKABLE void moveCursorLeft();
+    Q_INVOKABLE void moveCursorRight();
+    Q_INVOKABLE void moveCursorUp();
+    Q_INVOKABLE void moveCursorDown();
+    Q_INVOKABLE void moveCursorToLineStart();
+    Q_INVOKABLE void moveCursorToLineEnd();
+    Q_INVOKABLE void moveCursorPageUp();
+    Q_INVOKABLE void moveCursorPageDown();
+    Q_INVOKABLE void insertLineBreak();
     Q_INVOKABLE void copySelection();
     Q_INVOKABLE void cutSelection();
     Q_INVOKABLE void paste();
@@ -129,7 +141,7 @@ public:
 
 signals:
     void frameInvalidated();
-    void inputMethodStateChanged();
+    void activeLineChanged();
     void cursorChanged();
     void selectionChanged();
     void scrollChanged();
@@ -156,26 +168,23 @@ private:
     void replaceRanges(const QVector<QPair<int, int>>& ranges,
                        const QString& text);
 #endif
-    void prepareVisibleHighlights(
-        const EditorLayoutSnapshot& layout);
     bool copySelectionToEditorClipboard();
     void ensureCursorVisible();
     void notifyViewportChanged();
+    void scheduleLinePresentationRefresh();
+    void refreshLinePresentation();
     static QString normalizeLineEndings(const QString& text);
     FindTarget* findTarget() const;
 
     std::unique_ptr<DocumentModel> m_document;
     std::unique_ptr<EditorCursor> m_cursor;
-    std::unique_ptr<EditorViewConfig> m_viewConfig;
     std::unique_ptr<EditorViewLayout> m_viewLayout;
-    std::unique_ptr<ParserService> m_parserService;
     std::unique_ptr<TextDecorationStore> m_decorationStore;
+    std::unique_ptr<EditorLineWindowModel> m_lineModel;
     std::unique_ptr<SessionFindTarget> m_findTarget;
     EditorClipboard* m_clipboard = nullptr;
-    QString m_preeditText;
-    int m_preeditCursor = 0;
     bool m_multiSelectMode = false;
     bool m_enabled = true;
     bool m_shuttingDown = false;
-    std::atomic_bool m_renderThreadViolationReported{false};
+    bool m_lineRefreshPending = false;
 };

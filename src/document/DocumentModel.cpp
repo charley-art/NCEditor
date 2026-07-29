@@ -243,7 +243,6 @@ bool DocumentModel::applyCommand(const EditCommand& command,
     int previousEnd = -1;
     int removedLength = 0;
     int insertedLength = 0;
-    bool deletionOnly = true;
     bool lineStructureChanged = false;
     for (const EditCommand::TextChange& item : command.m_changes) {
         const int position = direction == EditDirection::Redo
@@ -267,7 +266,6 @@ bool DocumentModel::applyCommand(const EditCommand& command,
         lastEnd = std::max(lastEnd, previousEnd);
         removedLength += expected.length();
         insertedLength += replacement.length();
-        deletionOnly = deletionOnly && replacement.isEmpty();
         lineStructureChanged =
             lineStructureChanged
             || expected.contains(QLatin1Char('\n'))
@@ -288,7 +286,7 @@ bool DocumentModel::applyCommand(const EditCommand& command,
     }
 
     const EditorErrorCode validation =
-        validateCandidate(candidate, deletionOnly);
+        validateCandidate(candidate, command, direction);
     if (validation != EditorErrorCode::None) {
         if (error) {
             *error = validation;
@@ -379,9 +377,20 @@ EditorErrorCode DocumentModel::validateInitialDocument(
 {
     qint64 textLength = 0;
     qint64 lineBreaks = 0;
+    int currentLineLength = 0;
     for (const QString& chunk : loaded.chunks) {
         textLength += chunk.length();
-        lineBreaks += chunk.count(QLatin1Char('\n'));
+        for (const QChar ch : chunk) {
+            if (ch == QLatin1Char('\n')) {
+                ++lineBreaks;
+                currentLineLength = 0;
+                continue;
+            }
+            ++currentLineLength;
+            if (currentLineLength > EditorLimits::MaximumLineQChars) {
+                return EditorErrorCode::LineTooLong;
+            }
+        }
     }
     if (textLength > std::numeric_limits<int>::max()) {
         return EditorErrorCode::PositionLimitExceeded;
@@ -397,11 +406,9 @@ EditorErrorCode DocumentModel::validateInitialDocument(
 
 EditorErrorCode DocumentModel::validateCandidate(
     const PersistentRope& candidate,
-    bool deletionOnly) const
+    const EditCommand& command,
+    EditDirection direction) const
 {
-    if (deletionOnly) {
-        return EditorErrorCode::None;
-    }
     if (candidate.lineCount() > EditorLimits::MaximumLineCount) {
         return EditorErrorCode::LineLimitExceeded;
     }
@@ -410,6 +417,25 @@ EditorErrorCode DocumentModel::validateCandidate(
     }
     if (candidate.nodeCount() > EditorLimits::MaximumRopeNodeCount) {
         return EditorErrorCode::StorageTooFragmented;
+    }
+    for (const EditCommand::TextChange& item : command.m_changes) {
+        const int position = direction == EditDirection::Redo
+            ? item.newPosition
+            : item.oldPosition;
+        const QString& replacement = direction == EditDirection::Redo
+            ? item.newText
+            : item.oldText;
+        const int startLine = candidate.lineFromOffset(position);
+        const int replacementEnd = std::min(
+            candidate.length(), position + replacement.length());
+        const int endLine = candidate.lineFromOffset(replacementEnd);
+        for (int line = startLine; line <= endLine; ++line) {
+            if (candidate.lineEndOffset(line)
+                    - candidate.lineStartOffset(line)
+                > EditorLimits::MaximumLineQChars) {
+                return EditorErrorCode::LineTooLong;
+            }
+        }
     }
     return EditorErrorCode::None;
 }

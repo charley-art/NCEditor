@@ -1,4 +1,3 @@
-#include "qmlitems/EditorViewItem.h"
 #include "workspace/EditorWorkspace.h"
 
 #include <QCoreApplication>
@@ -20,8 +19,6 @@ int main(int argc, char* argv[])
     QQuickStyle::setStyle(QStringLiteral("Fusion"));
     QFontDatabase::addApplicationFont(
         QStringLiteral(":/fonts/OpenSans-Regular.ttf"));
-
-    qmlRegisterType<EditorViewItem>("LargeEditor", 1, 0, "EditorViewItem");
 
     EditorWorkspace editorWorkspace;
     const bool smokeTest =

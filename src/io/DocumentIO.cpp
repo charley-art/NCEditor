@@ -104,19 +104,18 @@ public:
     void append(const QString& text, QString& output)
     {
         if (!m_pendingCarriageReturn) {
-            bool sawCarriageReturn = false;
-            int lineBreaks = 0;
-            for (int i = 0; i < text.length(); ++i) {
-                const QChar ch = text.at(i);
-                if (ch == QLatin1Char('\r')) {
-                    sawCarriageReturn = true;
-                    break;
-                }
-                if (ch == QLatin1Char('\n')) {
-                    ++lineBreaks;
-                }
-            }
+            const bool sawCarriageReturn =
+                text.contains(QLatin1Char('\r'));
             if (!sawCarriageReturn) {
+                int lineBreaks = 0;
+                for (const QChar ch : text) {
+                    if (ch == QLatin1Char('\n')) {
+                        ++lineBreaks;
+                        m_currentLineLength = 0;
+                    } else {
+                        noteLineCharacter();
+                    }
+                }
                 output.append(text);
                 if (lineBreaks > 0) {
                     m_lineCount += lineBreaks;
@@ -131,6 +130,7 @@ public:
                 if (ch == QLatin1Char('\n')) {
                     output.append(QLatin1Char('\n'));
                     ++m_lineCount;
+                    m_currentLineLength = 0;
                     m_seenCrlf = true;
                     m_pendingCarriageReturn = false;
                     continue;
@@ -138,6 +138,7 @@ public:
 
                 output.append(QLatin1Char('\n'));
                 ++m_lineCount;
+                m_currentLineLength = 0;
                 m_seenCr = true;
                 m_pendingCarriageReturn = false;
             }
@@ -151,6 +152,9 @@ public:
                 output.append(ch);
                 if (ch == QLatin1Char('\n')) {
                     ++m_lineCount;
+                    m_currentLineLength = 0;
+                } else {
+                    noteLineCharacter();
                 }
             }
         }
@@ -163,6 +167,7 @@ public:
         }
         output.append(QLatin1Char('\n'));
         ++m_lineCount;
+        m_currentLineLength = 0;
         m_seenCr = true;
         m_pendingCarriageReturn = false;
     }
@@ -184,8 +189,23 @@ public:
         return m_lineCount;
     }
 
+    bool lineTooLong() const
+    {
+        return m_lineTooLong;
+    }
+
 private:
+    void noteLineCharacter()
+    {
+        ++m_currentLineLength;
+        if (m_currentLineLength > EditorLimits::MaximumLineQChars) {
+            m_lineTooLong = true;
+        }
+    }
+
     int m_lineCount = 1;
+    int m_currentLineLength = 0;
+    bool m_lineTooLong = false;
     bool m_pendingCarriageReturn = false;
     bool m_seenCrlf = false;
     bool m_seenCr = false;
@@ -303,6 +323,11 @@ LoadResult loadFileImpl(
         }
         normalizer.append(decoder->toUnicode(bytes.constData(), bytes.size()),
                           currentChunk);
+        if (normalizer.lineTooLong()) {
+            result.error = EditorErrorCode::LineTooLong;
+            delete decoder;
+            return result;
+        }
         flushLoadedTextChunks(
             result.document, currentChunk, decodedLength, false);
         if (normalizer.lineCount() > EditorLimits::MaximumLineCount) {
@@ -333,6 +358,11 @@ LoadResult loadFileImpl(
 
     normalizer.append(decoder->toUnicode("", 0), currentChunk);
     normalizer.finish(currentChunk);
+    if (normalizer.lineTooLong()) {
+        result.error = EditorErrorCode::LineTooLong;
+        delete decoder;
+        return result;
+    }
     flushLoadedTextChunks(
         result.document, currentChunk, decodedLength, true);
     delete decoder;

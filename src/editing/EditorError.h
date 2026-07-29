@@ -22,6 +22,7 @@ enum class EditorErrorCode {
     EncodingUnavailable,
     RawFileTooLarge,
     DocumentTooLarge,
+    LineTooLong,
     LineLimitExceeded,
     PositionLimitExceeded,
     StorageTooFragmented,

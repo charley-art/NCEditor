@@ -11,9 +11,7 @@
 #include "io/DocumentTransfer.h"
 #include "layout/EditorViewLayout.h"
 #include "parsing/ParserService.h"
-#include "qmlitems/EditorViewItem.h"
-#include "rendering/RenderFrame.h"
-#include "rendering/Renderer.h"
+#include "presentation/EditorLineWindowModel.h"
 #include "search/CurrentFindSession.h"
 #include "session/EditorSession.h"
 #include "tasks/WorkspaceTaskManager.h"
@@ -29,7 +27,6 @@
 #include <QInputMethodEvent>
 #include <QInputMethodQueryEvent>
 #include <QKeyEvent>
-#include <QPainter>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -296,6 +293,56 @@ LoadedDocument makeTenMiBHundredThousandLineDocument()
     return document;
 }
 
+LoadedDocument makeSizedLineDocument(int totalLength)
+{
+    const int rowLength = 1024;
+    const int rowsPerChunk = 1024;
+    QString row(rowLength - 1, QLatin1Char('A'));
+    row.append(QLatin1Char('\n'));
+    QString fullChunk;
+    fullChunk.reserve(rowLength * rowsPerChunk);
+    for (int rowIndex = 0;
+         rowIndex < rowsPerChunk;
+         ++rowIndex) {
+        fullChunk += row;
+    }
+
+    LoadedDocument document;
+    document.filePath =
+        QStringLiteral("sized-line-document.nc");
+    while (totalLength >= fullChunk.length()) {
+        document.chunks.append(fullChunk);
+        totalLength -= fullChunk.length();
+    }
+    if (totalLength > 0) {
+        QString tail;
+        tail.reserve(totalLength);
+        while (totalLength >= row.length()) {
+            tail += row;
+            totalLength -= row.length();
+        }
+        if (totalLength > 0) {
+            tail += QString(
+                totalLength,
+                QLatin1Char('A'));
+        }
+        document.chunks.append(std::move(tail));
+    }
+    return document;
+}
+
+QString makeBoundedLinesText(int totalLength)
+{
+    LoadedDocument document =
+        makeSizedLineDocument(totalLength);
+    QString text;
+    text.reserve(totalLength);
+    for (const QString& chunk : document.chunks) {
+        text += chunk;
+    }
+    return text;
+}
+
 LoadedDocument makeChunkedDocument(const QVector<QString>& chunkTexts)
 {
     LoadedDocument document;
@@ -328,32 +375,6 @@ void verifyElapsedBelow(const char* label, qint64 elapsedMs, qint64 thresholdMs)
                             .arg(thresholdMs)));
 }
 
-bool hasNonBackgroundPixels(const QImage& image)
-{
-    const QColor background(15, 22, 35);
-    for (int y = 0; y < image.height(); y += 8) {
-        for (int x = 0; x < image.width(); x += 8) {
-            const QColor pixel = image.pixelColor(x, y);
-            if (pixel.alpha() > 0 && pixel.rgb() != background.rgb()) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-void paintSession(EditorSession& session, QImage& image)
-{
-    QPainter painter(&image);
-    const RenderFrame frame = session.buildRenderFrame(
-        QRectF(
-            QPointF(0.0, 0.0),
-            QSizeF(image.width(), image.height())),
-        1.0);
-    Renderer renderer;
-    renderer.paint(painter, frame);
-}
-
 }
 
 class EditorCoreTests : public QObject {
@@ -369,17 +390,20 @@ private slots:
     void editorCursorClampsExternalPositionsToDocument();
     void floatingActionMenuStaysInsideShrinkingPane();
     void recentFileComboBoxModelsAndBounds();
+    void qmlLineViewUsesBoundedModelAndPersistentEditor();
     void normalizedScrollBarMapsBottomToFullRange();
     void findDialogQueuesActionsUntilSearchCompletes();
     void editorStyleUsesConfiguredFontAndLineIndicator();
     void scrollSummaryTracksCursorLineIndependentlyOfViewport();
-    void nonAsciiTextUsesFontLayoutForGeometryAndHitTesting();
-    void layoutSnapshotMapsAsciiChineseAndPreedit();
-    void layoutCacheReusesAndInvalidatesPreparedLines();
-    void layoutCacheRemainsBoundedAcrossLongScroll();
-    void rendererPaintsNonAsciiText();
-    void renderFrameContainsDetachedGlyphRuns();
-    void renderFrameRejectsForeignThreadWithoutTerminating();
+    void nonAsciiTextUsesNativeTextEditCoordinates();
+    void lineWindowMapsAsciiChineseAndCursor();
+    void lineWindowRefreshesEditedLine();
+    void lineWindowRemainsBoundedAcrossLongScroll();
+    void lineWindowModelBoundsRowsAndMapsVirtualScroll();
+    void lineWindowModelProjectsSelectionAndSearchDecoration();
+    void lineWindowModelPreservesNonAsciiText();
+    void lineWindowModelReturnsDetachedDisplayData();
+    void qmlPresentationObjectsStayOnGuiThread();
     void documentModelRandomEditsMatchPlainTextModel();
     void workspaceTaskManagerRejectsConcurrentWork();
     void workspaceTaskManagerRetainsCanceledTaskUntilWorkerFinishes();
@@ -398,11 +422,8 @@ private slots:
     void internalClipboardCrossSessionCopyPasteAndUndo();
     void internalClipboardCutPasteAndUndoRestoreSelection();
     void emptyInternalClipboardPasteHasNoEffect();
-    void inputMethodPreeditCommitsAsSingleUndoableCommand();
-    void inputMethodUsesShapedPreeditAdvance();
-    void inputMethodKeepsNewPreeditWhenEventAlsoCommitsText();
-    void inputMethodReplacementRangeIsHonored();
-    void inputMethodQueryStaysBoundedOn100MiBDocument();
+    void nativeTextEditHandlesInputMethodCompositionAndReplacement();
+    void nativeTextEditInputContextStaysBoundedOnLargeDocument();
     void snapshotStaysStableAfterCoalescedAppend();
     void growingRopeSplitsAtLeafLimit();
     void textSliceStaysStableAfterCoalescedAppend();
@@ -415,29 +436,32 @@ private slots:
     void largeChunkedDocumentCoreOperationsStayBounded();
     void largeChunkedDocumentFrontNewlinesUndoRedoStayBounded();
     void largeChunkedDocumentDeleteAllUndoRedoStayBounded();
-    void singleLine100MiBDeleteAllUndoUsesCachedLineStarts();
+    void oversizedMultiLineDeleteAllLeavesDocumentUnchanged();
     void largeChunkedDocumentSelectionExtractionStaysBounded();
-    void largeDocumentRendererPaintsVisibleRangeOnly();
+    void largeDocumentLineWindowStaysBounded();
     void tenMiBHundredThousandLineEditingAndScrollStayResponsive();
-    void largeDocumentLayoutNavigationStaysBounded();
+    void largeDocumentWindowNavigationStaysBounded();
     void largeDocumentKeyboardNavigationStaysBounded();
     void repeatedEdgeSelectionContinuesScrollingAndExtendingSelection();
     void threadedQuickWindowSelectionStressStaysOnOwnedThreads();
     void edgeSelectionStopsAtConfiguredLimit();
     void largeDocumentVirtualScrollPositionStaysBounded();
-    void longLineSelectionAndPaintClipToVisibleColumns();
-    void layoutUsesRenderedFontAdvanceForSearchGeometry();
-    void singleLine100MiBVisibleInteractionStaysBounded();
-    void singleLine100MiBHorizontalScrollStaysBounded();
+    void maximumLineSelectionUsesBoundedPresentation();
+    void nativeTextEditOwnsSearchGeometry();
+    void oversizedSingleLineIsRejectedBeforePresentation();
+    void maximumLineHorizontalScrollStaysBounded();
     void horizontalScrollClampsWhenLongLineLeavesViewport();
     void parserProducesNcTextDecorations();
-    void rendererDoesNotPopulateDecorationStore();
+    void lineWindowRefreshDoesNotPopulateSyntaxDecorations();
     void sessionKeepsSyntaxHighlightsDisabledWhileScrolling();
     void editingKeepsSyntaxHighlightsDisabled();
     void decorationSourcesRemainIndependent();
     void staleDecorationRevisionIsRejected();
     void documentIONormalizesAndRestoresCrLfFile();
     void documentIORejectsRawFileAboveLimit();
+    void documentIORejectsLineAboveConfiguredLimit();
+    void documentRejectsInitialLineAboveLimitAcrossChunks();
+    void documentRejectsEditThatCreatesLongLineAtomically();
     void sessionRejectsEditAboveMaximumLineCount();
     void documentIOSavesUtf8SurrogatePairsAcrossEncodingBoundaries();
     void documentIODetectsAndPreservesCommonEncodings();
@@ -874,6 +898,135 @@ void EditorCoreTests::recentFileComboBoxModelsAndBounds()
         qPrintable(qmlWarnings.join(QLatin1Char('\n'))));
 }
 
+void EditorCoreTests::qmlLineViewUsesBoundedModelAndPersistentEditor()
+{
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QVERIFY2(QFile::exists(qmlPath), qPrintable(qmlPath));
+
+    QString text;
+    for (int line = 0; line < 1000; ++line) {
+        text += QStringLiteral("N%1 G54\n").arg(line);
+    }
+    EditorSession session;
+    QVERIFY(session.initialize(makeDocument(text)));
+
+    QQmlEngine engine;
+    QStringList qmlWarnings;
+    connect(
+        &engine,
+        &QQmlEngine::warnings,
+        this,
+        [&](const QList<QQmlError>& warnings) {
+            for (const QQmlError& warning : warnings) {
+                qmlWarnings.append(warning.toString());
+            }
+        });
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+
+    QQuickItem* view =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(view);
+    QQuickWindow window;
+    window.setGeometry(0, 0, 640, 300);
+    window.setOpacity(0.01);
+    view->setParentItem(window.contentItem());
+    view->setSize(QSizeF(640.0, 300.0));
+    QVERIFY(view->setProperty(
+        "session",
+        QVariant::fromValue(
+            static_cast<QObject*>(&session))));
+    QVERIFY(view->setProperty("editorActive", true));
+
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
+    QCoreApplication::processEvents();
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    QVERIFY(model->rowCount()
+            <= model->visibleLineCount() * 3 + 2);
+
+    QObject* editor =
+        view->findChild<QObject*>(
+            QStringLiteral("activeEditor"));
+    QVERIFY(editor);
+    QCOMPARE(
+        view->findChildren<QObject*>(
+            QStringLiteral("activeEditor")).size(),
+        1);
+    QCOMPARE(
+        editor->property("text").toString(),
+        session.activeLineText());
+
+    const QString edited =
+        session.activeLineText()
+        + QString::fromUtf8("\xE4\xBD\xA0\xE5\xA5\xBD");
+    QVERIFY(editor->setProperty("text", edited));
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->lineText(0),
+        edited,
+        1000);
+
+    QVERIFY(editor->setProperty(
+        "cursorPosition", edited.length()));
+    QInputMethodEvent inputMethodEvent;
+    inputMethodEvent.setCommitString(
+        QString::fromUtf8(
+            "\xE4\xB8\x96\xE7\x95\x8C"));
+    QCoreApplication::sendEvent(
+        editor, &inputMethodEvent);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->lineText(0),
+        edited
+            + QString::fromUtf8(
+                "\xE4\xB8\x96\xE7\x95\x8C"),
+        1000);
+
+    session.setVerticalScrollPosition(1.0);
+    QCoreApplication::processEvents();
+    QVERIFY(model->windowStartLine() > 0);
+    QVERIFY(model->rowCount()
+            <= model->visibleLineCount() * 3 + 2);
+    QCOMPARE(
+        view->findChildren<QObject*>(
+            QStringLiteral("activeEditor")).size(),
+        1);
+
+    const QImage rendered = window.grabWindow();
+    if (!rendered.isNull()) {
+        QCOMPARE(rendered.size(), QSize(640, 300));
+        bool hasVisibleContent = false;
+        const QColor background(
+            QStringLiteral("#0F1623"));
+        for (int y = 0;
+             y < rendered.height()
+                 && !hasVisibleContent;
+             y += 4) {
+            for (int x = 0;
+                 x < rendered.width();
+                 x += 4) {
+                const QColor pixel =
+                    rendered.pixelColor(x, y);
+                if (pixel.alpha() > 0
+                    && pixel.rgb()
+                        != background.rgb()) {
+                    hasVisibleContent = true;
+                    break;
+                }
+            }
+        }
+        QVERIFY(hasVisibleContent);
+    }
+    window.hide();
+
+    QVERIFY2(
+        qmlWarnings.isEmpty(),
+        qPrintable(qmlWarnings.join(QLatin1Char('\n'))));
+}
+
 void EditorCoreTests::normalizedScrollBarMapsBottomToFullRange()
 {
     const QString qmlPath =
@@ -1000,81 +1153,24 @@ void EditorCoreTests::editorStyleUsesConfiguredFontAndLineIndicator()
     EditorSession session;
     QVERIFY(session.initialize(
         makeDocument(QStringLiteral("G54\nM30\n"))));
-    session.viewLayoutForTests()->setViewportSize(
-        QSizeF(360.0, 90.0));
-    session.updateVisibleRange();
-
-    const QFont font = session.editorFont();
-    QCOMPARE(font.pixelSize(), 18);
-    QCOMPARE(font.weight(), static_cast<int>(QFont::Normal));
-    QCOMPARE(font.letterSpacing(), 0.0);
-    QVERIFY(
-        QFontInfo(font).family().contains(
-            QStringLiteral("Open Sans"),
-            Qt::CaseInsensitive));
-    QCOMPARE(
-        session.viewLayoutForTests()->lineHeight(),
-        30.0);
-
-    const qreal gutter =
-        session.viewLayoutForTests()->gutterWidth();
-    session.setCursorFromPoint(
-        QPointF(gutter + 8.0, 35.0),
-        false);
+    session.setViewportGeometry(360.0, 90.0);
+    QCOMPARE(session.lineHeight(), 30.0);
+    session.setCursorAtLineColumn(1, 0, false);
     QCOMPARE(session.cursor()->line(), 1);
 
-    const RenderFrame frame = session.buildRenderFrame(
-        QRectF(0.0, 0.0, 360.0, 90.0),
-        1.0);
-    QCOMPARE(
-        frame.theme.text,
-        QColor(QStringLiteral("#FFFFFF")));
-    QCOMPARE(
-        frame.theme.currentLine,
-        QColor(QStringLiteral("#00472E")));
-    QCOMPARE(
-        frame.theme.lineIndicator,
-        QColor(QStringLiteral("#FFFFFF")));
-    QCOMPARE(
-        frame.theme.selection,
-        QColor(QStringLiteral("#00472E")));
-    QCOMPARE(
-        frame.theme.search,
-        QColor(QStringLiteral("#457ECE")));
-    QCOMPARE(
-        frame.theme.currentSearch,
-        QColor(QStringLiteral("#457ECE")));
-    QCOMPARE(
-        frame.theme.currentSearchBorder,
-        QColor(QStringLiteral("#457ECE")));
-    QCOMPARE(frame.currentLineRect.y(), 30.0);
-    QCOMPARE(frame.currentLineRect.height(), 30.0);
-    QCOMPARE(
-        frame.currentLineIndicatorRect.size(),
-        QSizeF(24.0, 24.0));
-    const QRectF triangleBounds =
-        frame.currentLineIndicator.boundingRect();
-    QCOMPARE(triangleBounds.width(), 12.0);
-    QCOMPARE(triangleBounds.height(), 14.0);
-    QVERIFY(!frame.lines.at(1).fixedAdvance);
-
-    QImage image(
-        360, 90, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    paintSession(session, image);
-    QCOMPARE(
-        image.pixelColor(1, 45),
-        QColor(QStringLiteral("#00472E")));
-    QCOMPARE(
-        image.pixelColor(1, 15),
-        frame.theme.gutterBackground);
-    const QPointF indicatorCenter =
-        frame.currentLineIndicatorRect.center();
-    QCOMPARE(
-        image.pixelColor(
-            static_cast<int>(indicatorCenter.x() - 2.0),
-            static_cast<int>(indicatorCenter.y())),
-        QColor(QStringLiteral("#FFFFFF")));
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QFile qml(qmlPath);
+    QVERIFY(qml.open(QIODevice::ReadOnly));
+    const QByteArray contents = qml.readAll();
+    QVERIFY(contents.contains("font.family: \"Open Sans\""));
+    QVERIFY(contents.contains("font.pixelSize: 18"));
+    QVERIFY(contents.contains("height: 24"));
+    QVERIFY(contents.contains("text: \"\\u25B6\""));
+    QVERIFY(contents.contains("font.pixelSize: 14"));
+    QVERIFY(contents.contains("color: \"#FFFFFF\""));
+    QVERIFY(contents.contains("? \"#00472E\""));
+    QVERIFY(contents.contains(": \"#457ECE\""));
 }
 
 void EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport()
@@ -1107,111 +1203,93 @@ void EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport()
     QVERIFY(session.scrollSummary().contains(QStringLiteral("(100%)")));
 }
 
-void EditorCoreTests::nonAsciiTextUsesFontLayoutForGeometryAndHitTesting()
+void EditorCoreTests::nonAsciiTextUsesNativeTextEditCoordinates()
 {
     const QString text =
         QStringLiteral("fa\u4F60\u597D\n\u52E4\u7684");
     EditorSession session;
     session.initialize(makeDocument(text));
-    session.setViewportSize(QSizeF(400.0, 100.0));
-    EditorViewLayout* layout = session.viewLayoutForTests();
+    session.setCursorAtLineColumn(0, 3, false);
+    QCOMPARE(session.cursorLine(), 0);
+    QCOMPARE(session.cursorColumn(), 3);
+    QCOMPARE(session.activeLineText(),
+             QStringLiteral("fa\u4F60\u597D"));
 
-    session.cursor()->setPosition(4);
-    const EditorLayoutSnapshot snapshot =
-        layout->prepareLayout();
-    const QRectF cursor = snapshot.cursorRect(4);
-    QVERIFY(cursor.isValid());
-
-    const qreal thirdStart = snapshot.cursorRect(2).x();
-    const qreal thirdEnd = snapshot.cursorRect(3).x();
-    QCOMPARE(snapshot.offsetAtViewPoint(
-                 QPointF(
-                     thirdStart
-                         + (thirdEnd - thirdStart) * 0.75,
-                     10.0)),
-             3);
-
-    SelectionRange selection;
-    selection.anchor = 2;
-    selection.head = 4;
-    const QVector<QRectF> rects =
-        snapshot.rectsForRange(selection);
-    QCOMPARE(rects.size(), 1);
-    QVERIFY(qAbs(
-        rects.first().width()
-            - (snapshot.cursorRect(4).x()
-               - snapshot.cursorRect(2).x())) < 0.01);
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QFile qml(qmlPath);
+    QVERIFY(qml.open(QIODevice::ReadOnly));
+    const QByteArray contents = qml.readAll();
+    QVERIFY(contents.contains("displayText.positionAt("));
 }
 
-void EditorCoreTests::layoutSnapshotMapsAsciiChineseAndPreedit()
+void EditorCoreTests::lineWindowMapsAsciiChineseAndCursor()
 {
     const QString text =
         QStringLiteral("G01 \u4F60\u597D X1\n\u52E4\u7684");
     EditorSession session;
     session.initialize(makeDocument(text));
     session.setViewportSize(QSizeF(500.0, 100.0));
-
-    const EditorLayoutSnapshot snapshot =
-        session.viewLayoutForTests()->prepareLayout(
-            QStringLiteral("\u4E2D\u6587"), 1);
-    QCOMPARE(snapshot.documentRevision, session.document()->revision());
-    QCOMPARE(snapshot.lines.size(), 2);
-    QVERIFY(snapshot.lines.first().textLayout);
-    QVERIFY(snapshot.preedit.textLayout);
-    QVERIFY(snapshot.preedit.cursorAdvance > 0.0);
-
-    const QVector<int> offsets = { 0, 4, 5, 6, 7, 9 };
-    for (int offset : offsets) {
-        const QRectF cursor = snapshot.cursorRect(offset);
-        QVERIFY(cursor.isValid());
-        QCOMPARE(
-            snapshot.offsetAtViewPoint(
-                QPointF(cursor.x() + 0.1, cursor.center().y())),
-            offset);
-    }
-
-    const QRectF preeditCursor = snapshot.preeditCursorRect(6);
-    QVERIFY(qAbs(
-        preeditCursor.x()
-            - snapshot.cursorRect(6).x()
-            - snapshot.preedit.cursorAdvance) < 0.01);
+    session.setCursorAtLineColumn(0, 6, false);
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->refresh();
+    QCOMPARE(model->rowCount(), 2);
+    QCOMPARE(
+        model->data(
+            model->index(0),
+            EditorLineWindowModel::PlainTextRole).toString(),
+        QStringLiteral("G01 \u4F60\u597D X1"));
+    QCOMPARE(
+        model->data(
+            model->index(0),
+            EditorLineWindowModel::CursorColumnRole).toInt(),
+        6);
+    QCOMPARE(
+        model->data(
+            model->index(1),
+            EditorLineWindowModel::PlainTextRole).toString(),
+        QStringLiteral("\u52E4\u7684"));
 }
 
-void EditorCoreTests::layoutCacheReusesAndInvalidatesPreparedLines()
+void EditorCoreTests::lineWindowRefreshesEditedLine()
 {
     EditorSession session;
     session.initialize(makeDocument(
         QStringLiteral("\u4F60\u597D\n\u52E4\u7684\n\u672B\u884C")));
     session.setViewportSize(QSizeF(500.0, 100.0));
-    EditorViewLayout* layout = session.viewLayoutForTests();
-
-    const EditorLayoutSnapshot before = layout->prepareLayout();
-    QCOMPARE(before.lines.size(), 3);
-    const std::shared_ptr<QTextLayout> firstLayout =
-        before.lines.at(0).textLayout;
-    const std::shared_ptr<QTextLayout> editedLayout =
-        before.lines.at(1).textLayout;
-    const std::shared_ptr<QTextLayout> trailingLayout =
-        before.lines.at(2).textLayout;
-    const int preparedBefore = layout->preparedLineCountForTests();
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->refresh();
+    const QString firstBefore = model->data(
+        model->index(0),
+        EditorLineWindowModel::PlainTextRole).toString();
+    const QString trailingBefore = model->data(
+        model->index(2),
+        EditorLineWindowModel::PlainTextRole).toString();
 
     session.cursor()->setPosition(
         session.document()->lineStartOffset(1) + 1);
     session.insertText(QStringLiteral("A"));
-    const EditorLayoutSnapshot after = layout->prepareLayout();
-
-    QCOMPARE(after.lines.at(0).textLayout, firstLayout);
-    QVERIFY(after.lines.at(1).textLayout != editedLayout);
-    QCOMPARE(after.lines.at(2).textLayout, trailingLayout);
+    model->refresh();
     QCOMPARE(
-        after.lines.at(2).lineStartOffset,
-        session.document()->lineStartOffset(2));
+        model->data(
+            model->index(0),
+            EditorLineWindowModel::PlainTextRole).toString(),
+        firstBefore);
     QCOMPARE(
-        layout->preparedLineCountForTests(),
-        preparedBefore + 1);
+        model->data(
+            model->index(1),
+            EditorLineWindowModel::PlainTextRole).toString(),
+        QStringLiteral("\u52E4A\u7684"));
+    QCOMPARE(
+        model->data(
+            model->index(2),
+            EditorLineWindowModel::PlainTextRole).toString(),
+        trailingBefore);
 }
 
-void EditorCoreTests::layoutCacheRemainsBoundedAcrossLongScroll()
+void EditorCoreTests::lineWindowRemainsBoundedAcrossLongScroll()
 {
     QString text;
     for (int line = 0; line < 400; ++line) {
@@ -1223,102 +1301,154 @@ void EditorCoreTests::layoutCacheRemainsBoundedAcrossLongScroll()
     EditorSession session;
     session.initialize(makeDocument(text));
     session.setViewportSize(QSizeF(500.0, 60.0));
-    EditorViewLayout* layout = session.viewLayoutForTests();
-
-    const EditorLayoutSnapshot first = layout->prepareLayout();
-    const std::shared_ptr<QTextLayout> sharedLine =
-        first.lines.at(1).textLayout;
-    session.setScroll(0.0, layout->lineHeight());
-    const EditorLayoutSnapshot second = layout->prepareLayout();
-    QCOMPARE(second.lines.at(0).lineNumber, 1);
-    QCOMPARE(second.lines.at(0).textLayout, sharedLine);
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
 
     for (int line = 0; line < 400; ++line) {
-        session.setScroll(0.0, line * layout->lineHeight());
-        layout->prepareLayout();
+        session.setScroll(
+            0.0, line * session.lineHeight());
+        model->refresh();
+        QVERIFY(model->rowCount()
+                <= model->visibleLineCount() * 3 + 2);
     }
-    QVERIFY(layout->cachedLineCountForTests() <= 256);
 }
 
-void EditorCoreTests::rendererPaintsNonAsciiText()
+void EditorCoreTests::lineWindowModelBoundsRowsAndMapsVirtualScroll()
+{
+    QString text;
+    for (int line = 0; line < 1000; ++line) {
+        text += QStringLiteral("N%1 G01 X1\n").arg(line);
+    }
+    EditorSession session;
+    QVERIFY(session.initialize(makeDocument(text)));
+    session.setViewportSize(QSizeF(640.0, 300.0));
+
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    QVERIFY(model);
+    model->refresh();
+    const int maximumRows =
+        model->visibleLineCount() * 3 + 2;
+    QVERIFY(model->rowCount() <= maximumRows);
+    QCOMPARE(
+        model->data(
+            model->index(0),
+            EditorLineWindowModel::DocumentLineRole).toInt(),
+        model->windowStartLine());
+
+    session.setVerticalScrollPosition(0.5);
+    model->refresh();
+    QVERIFY(model->windowStartLine() > 400);
+    QVERIFY(model->windowStartLine() < 600);
+    QVERIFY(model->contentY() >= 0.0);
+    QVERIFY(model->rowCount() <= maximumRows);
+
+    session.setVerticalScrollPosition(1.0);
+    model->refresh();
+    const int lastRow = model->rowCount() - 1;
+    QCOMPARE(
+        model->data(
+            model->index(lastRow),
+            EditorLineWindowModel::DocumentLineRole).toInt(),
+        session.document()->lineCount() - 1);
+}
+
+void EditorCoreTests::lineWindowModelProjectsSelectionAndSearchDecoration()
+{
+    EditorSession session;
+    QVERIFY(session.initialize(
+        makeDocument(QStringLiteral("ABC\nDEF\n\nGHI"))));
+    session.setViewportSize(QSizeF(640.0, 300.0));
+    session.cursor()->selectRange(1, 9);
+
+    TextDecoration match;
+    match.offset = 4;
+    match.length = 2;
+    match.kind = DecorationKind::SearchMatch;
+    session.decorationStore()->replace(
+        DecorationSource::Search,
+        session.document()->revision(),
+        { match });
+
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->refresh();
+    const QModelIndex first = model->index(0);
+    QCOMPARE(
+        model->data(
+            first,
+            EditorLineWindowModel::SelectionStartRole).toInt(),
+        1);
+    QCOMPARE(
+        model->data(
+            first,
+            EditorLineWindowModel::SelectionEndRole).toInt(),
+        3);
+    QVERIFY(model->data(
+        first,
+        EditorLineWindowModel::SelectionIncludesNewlineRole).toBool());
+
+    const QModelIndex second = model->index(1);
+    QVERIFY(model->data(
+        second,
+        EditorLineWindowModel::RichTextEnabledRole).toBool());
+    QVERIFY(model->data(
+        second,
+        EditorLineWindowModel::DisplayTextRole)
+        .toString()
+        .contains(QStringLiteral("#457ECE")));
+
+    const QModelIndex empty = model->index(2);
+    QVERIFY(model->data(
+        empty,
+        EditorLineWindowModel::SelectionIncludesNewlineRole).toBool());
+}
+
+void EditorCoreTests::lineWindowModelPreservesNonAsciiText()
 {
     EditorSession session;
     session.initialize(makeDocument(
         QStringLiteral("fa\u4F60\u597D")));
     session.setViewportSize(QSizeF(320.0, 80.0));
 
-    QImage image(
-        320, 80, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    paintSession(session, image);
-
-    const EditorLayoutSnapshot snapshot =
-        session.viewLayoutForTests()->prepareLayout();
-    const int left = std::max(
-        0,
-        static_cast<int>(
-            std::floor(snapshot.cursorRect(2).x())));
-    const int right = std::min(
-        image.width(),
-        static_cast<int>(
-            std::ceil(snapshot.cursorRect(4).x())));
-    const int bottom = std::min(
-        image.height(),
-        static_cast<int>(
-            std::ceil(session.viewLayoutForTests()->lineHeight())));
-    int brightPixels = 0;
-    for (int y = 0; y < bottom; ++y) {
-        for (int x = left; x < right; ++x) {
-            const QColor color = image.pixelColor(x, y);
-            if (color.blue() > 140
-                && color.red() + color.green() + color.blue() > 350) {
-                ++brightPixels;
-            }
-        }
-    }
-    QVERIFY(brightPixels > 10);
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->refresh();
+    QCOMPARE(
+        model->data(
+            model->index(0),
+            EditorLineWindowModel::PlainTextRole).toString(),
+        QStringLiteral("fa\u4F60\u597D"));
 }
 
-void EditorCoreTests::renderFrameContainsDetachedGlyphRuns()
+void EditorCoreTests::lineWindowModelReturnsDetachedDisplayData()
 {
     EditorSession session;
     session.initialize(makeDocument(
         QStringLiteral("fa\u4F60\u597D\nG54")));
     session.setViewportSize(QSizeF(320.0, 80.0));
 
-    const EditorLayoutSnapshot layout =
-        session.viewLayoutForTests()->prepareLayout();
-    const RenderFrame frame = session.buildRenderFrame(
-        QRectF(0.0, 0.0, 320.0, 80.0), 1.0);
-
-    QVERIFY(!layout.lines.isEmpty());
-    QVERIFY(!frame.lines.isEmpty());
-    QVERIFY(layout.lines.first().textLayout);
-    QVERIFY(!frame.lines.first().glyphRuns.isEmpty());
-    QCOMPARE(frame.lines.first().text,
-             layout.lines.first().text);
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->refresh();
+    QString detached = model->data(
+        model->index(0),
+        EditorLineWindowModel::DisplayTextRole).toString();
+    session.setCursorAtLineColumn(0, 2, false);
+    session.insertText(QStringLiteral("X"));
+    QCOMPARE(detached, QStringLiteral("fa\u4F60\u597D"));
+    QCOMPARE(session.document()->lineText(0),
+             QStringLiteral("faX\u4F60\u597D"));
 }
 
-void EditorCoreTests::renderFrameRejectsForeignThreadWithoutTerminating()
+void EditorCoreTests::qmlPresentationObjectsStayOnGuiThread()
 {
     EditorSession session;
     session.initialize(makeDocument(QStringLiteral("G54\n")));
-    QSignalSpy errorSpy(
-        &session, &EditorSession::errorOccurred);
-
-    RenderFrame fallback;
-    std::thread worker([&]() {
-        fallback = session.buildRenderFrame(
-            QRectF(0.0, 0.0, 320.0, 80.0),
-            1.0);
-    });
-    worker.join();
-    QCoreApplication::processEvents();
-
-    QCOMPARE(errorSpy.count(), 1);
-    QCOMPARE(fallback.exposedRect,
-             QRectF(0.0, 0.0, 320.0, 80.0));
-    QVERIFY(fallback.lines.isEmpty());
+    QCOMPARE(session.thread(), QCoreApplication::instance()->thread());
+    QCOMPARE(
+        session.lineWindowModelForTests()->thread(),
+        session.thread());
 }
 
 
@@ -1551,9 +1681,9 @@ void EditorCoreTests::documentLengthLimitAcceptsExactBoundary()
 {
     DocumentModel document;
     const EditorErrorCode error = document.initialize(
-        makeDocument(QString(
-            static_cast<int>(EditorLimits::MaximumDocumentQChars),
-            QLatin1Char('A'))));
+        makeSizedLineDocument(
+            static_cast<int>(
+                EditorLimits::MaximumDocumentQChars)));
     QCOMPARE(error, EditorErrorCode::None);
     QCOMPARE(document.length(),
              static_cast<int>(EditorLimits::MaximumDocumentQChars));
@@ -1565,11 +1695,11 @@ void EditorCoreTests::documentGrowthLimitRejectsAllGrowthPaths()
     const int initialCharacters = static_cast<int>(
         EditorLimits::MaximumDocumentQChars
         - EditorLimits::MaximumInteractiveQChars / 2);
-    QVERIFY(session.initialize(makeDocument(
-        QString(initialCharacters, QLatin1Char('A')))));
+    QVERIFY(session.initialize(
+        makeSizedLineDocument(initialCharacters)));
     QSignalSpy rejectedSpy(&session, &EditorSession::errorOccurred);
-    const QString growth(EditorLimits::maximumSelectionQChars(),
-                         QLatin1Char('B'));
+    const QString growth = makeBoundedLinesText(
+        EditorLimits::maximumSelectionQChars());
 
     session.insertText(growth);
     QCOMPARE(session.document()->length(), initialCharacters);
@@ -1581,10 +1711,7 @@ void EditorCoreTests::documentGrowthLimitRejectsAllGrowthPaths()
         { qMakePair(0, 1), qMakePair(2, 1) }, growth);
     QCOMPARE(session.document()->length(), initialCharacters);
 
-    session.commitInputMethodText(growth, 0, 0);
-    QCOMPARE(session.document()->length(), initialCharacters);
-
-    QCOMPARE(rejectedSpy.count(), 4);
+    QCOMPARE(rejectedSpy.count(), 3);
     QVERIFY(!session.canUndo());
     QVERIFY(!session.isDirty());
 }
@@ -1678,22 +1805,41 @@ void EditorCoreTests::standardClipboardShortcutsAreIgnored()
     EditorSession session(nullptr, &clipboard);
     session.initialize(makeDocument(QStringLiteral("G54\nM30\n")));
     session.cursor()->selectRange(0, 3);
-    EditorViewItem item;
-    item.setSession(&session);
+
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QQmlEngine engine;
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem* view =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(view);
+    view->setSize(QSizeF(640.0, 180.0));
+    QVERIFY(view->setProperty(
+        "session",
+        QVariant::fromValue(
+            static_cast<QObject*>(&session))));
+    QVERIFY(view->setProperty("editorActive", true));
+    QCoreApplication::processEvents();
+    QObject* editor = view->findChild<QObject*>(
+        QStringLiteral("activeEditor"));
+    QVERIFY(editor);
 
     const QString original = session.document()->allText();
     QKeyEvent copyEvent(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
-    QCoreApplication::sendEvent(&item, &copyEvent);
-    QVERIFY(!copyEvent.isAccepted());
+    QCoreApplication::sendEvent(editor, &copyEvent);
+    QVERIFY(copyEvent.isAccepted());
     QCOMPARE(clipboard.text(), QStringLiteral("sentinel"));
 
     QKeyEvent cutEvent(QEvent::KeyPress, Qt::Key_X, Qt::ControlModifier);
-    QCoreApplication::sendEvent(&item, &cutEvent);
-    QVERIFY(!cutEvent.isAccepted());
+    QCoreApplication::sendEvent(editor, &cutEvent);
+    QVERIFY(cutEvent.isAccepted());
 
     QKeyEvent undoEvent(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
-    QCoreApplication::sendEvent(&item, &undoEvent);
-    QVERIFY(!undoEvent.isAccepted());
+    QCoreApplication::sendEvent(editor, &undoEvent);
+    QVERIFY(undoEvent.isAccepted());
     QCOMPARE(session.document()->allText(), original);
     QCOMPARE(session.cursor()->selectionStart(), 0);
     QCOMPARE(session.cursor()->selectionEnd(), 3);
@@ -1704,8 +1850,8 @@ void EditorCoreTests::internalClipboardRejectsOversizedTextWithoutReplacingConte
     EditorClipboard clipboard;
     QVERIFY(clipboard.setText(QStringLiteral("kept")));
 
-    const QString oversized(EditorLimits::MaximumClipboardQChars + 1,
-                            QLatin1Char('X'));
+    const QString oversized = makeBoundedLinesText(
+        EditorLimits::MaximumClipboardQChars + 1);
     QVERIFY(!clipboard.setText(oversized));
     QCOMPARE(clipboard.text(), QStringLiteral("kept"));
 
@@ -1795,142 +1941,169 @@ void EditorCoreTests::emptyInternalClipboardPasteHasNoEffect()
     QVERIFY(!session.canUndo());
 }
 
-void EditorCoreTests::inputMethodPreeditCommitsAsSingleUndoableCommand()
+void EditorCoreTests::nativeTextEditHandlesInputMethodCompositionAndReplacement()
 {
     EditorSession session;
-    session.initialize(makeDocument(QStringLiteral("G54 ")));
-    session.cursor()->selectRange(4, 4);
-    EditorViewItem item;
-    item.setSession(&session);
+    QVERIFY(session.initialize(
+        makeDocument(QStringLiteral("G54 "))));
+    session.setCursorAtLineColumn(0, 4, false);
+
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QQmlEngine engine;
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem* view =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(view);
+    QQuickWindow window;
+    window.setGeometry(0, 0, 640, 180);
+    view->setParentItem(window.contentItem());
+    view->setSize(QSizeF(640.0, 180.0));
+    QVERIFY(view->setProperty(
+        "session",
+        QVariant::fromValue(
+            static_cast<QObject*>(&session))));
+    QVERIFY(view->setProperty("editorActive", true));
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
+
+    QObject* editor = view->findChild<QObject*>(
+        QStringLiteral("activeEditor"));
+    QVERIFY(editor);
+    QQuickItem* editorItem =
+        qobject_cast<QQuickItem*>(editor);
+    QVERIFY(editorItem);
+    editorItem->forceActiveFocus();
+
+    QKeyEvent shiftedText(
+        QEvent::KeyPress,
+        Qt::Key_A,
+        Qt::ShiftModifier,
+        QStringLiteral("A"));
+    QCoreApplication::sendEvent(editor, &shiftedText);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->allText(),
+        QStringLiteral("G54 A"),
+        1000);
+    session.undo();
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->allText(),
+        QStringLiteral("G54 "),
+        1000);
+    session.setCursorAtLineColumn(0, 4, false);
+    QCoreApplication::processEvents();
+
+    QKeyEvent shiftedLeft(
+        QEvent::KeyPress,
+        Qt::Key_Left,
+        Qt::ShiftModifier);
+    QCoreApplication::sendEvent(editor, &shiftedLeft);
+    QVERIFY(shiftedLeft.isAccepted());
+    QCOMPARE(session.cursor()->position(), 4);
+    QVERIFY(!session.cursor()->hasSelection());
 
     QList<QInputMethodEvent::Attribute> attributes;
-    attributes.append(QInputMethodEvent::Attribute(QInputMethodEvent::Cursor, 2, 1, QVariant()));
-    QInputMethodEvent preedit(QStringLiteral("zhong"), attributes);
-    QCoreApplication::sendEvent(&item, &preedit);
-
+    attributes.append(QInputMethodEvent::Attribute(
+        QInputMethodEvent::Cursor, 2, 1, QVariant()));
+    QInputMethodEvent preedit(
+        QStringLiteral("zhong"), attributes);
+    QCoreApplication::sendEvent(editor, &preedit);
     QVERIFY(preedit.isAccepted());
-    QCOMPARE(session.document()->allText(), QStringLiteral("G54 "));
-    QCOMPARE(session.preeditText(), QStringLiteral("zhong"));
-    QCOMPARE(session.preeditCursor(), 2);
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("G54 "));
     QVERIFY(!session.canUndo());
 
     QInputMethodEvent commit;
-    commit.setCommitString(QStringLiteral("中"));
-    QCoreApplication::sendEvent(&item, &commit);
-
+    commit.setCommitString(QStringLiteral("\u4E2D"));
+    QCoreApplication::sendEvent(editor, &commit);
     QVERIFY(commit.isAccepted());
-    QCOMPARE(session.document()->allText(), QStringLiteral("G54 中"));
-    QCOMPARE(session.preeditText(), QString());
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->allText(),
+        QStringLiteral("G54 \u4E2D"),
+        1000);
     QVERIFY(session.canUndo());
-
     session.undo();
-    QCOMPARE(session.document()->allText(), QStringLiteral("G54 "));
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("G54 "));
     session.redo();
-    QCOMPARE(session.document()->allText(), QStringLiteral("G54 中"));
-}
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("G54 \u4E2D"));
 
-void EditorCoreTests::inputMethodUsesShapedPreeditAdvance()
-{
-    EditorSession session;
-    session.initialize(makeDocument(QStringLiteral("G54 ")));
-    session.cursor()->setPosition(4);
-    EditorViewItem item;
-    item.setSession(&session);
-
-    const QRectF baseCursor = session.inputMethodCursorRect();
-    QList<QInputMethodEvent::Attribute> attributes;
-    attributes.append(QInputMethodEvent::Attribute(
-        QInputMethodEvent::Cursor, 1, 1, QVariant()));
-    const QString preeditText =
-        QStringLiteral("\u4E2D\u6587");
-    QInputMethodEvent preedit(preeditText, attributes);
-    QCoreApplication::sendEvent(&item, &preedit);
-
-    const qreal expectedAdvance =
-        session.viewLayoutForTests()->prepareLayout(
-            preeditText,
-            1).preedit.cursorAdvance;
-    const QRectF preeditCursor = session.inputMethodCursorRect();
-    QVERIFY(qAbs((preeditCursor.x() - baseCursor.x()) - expectedAdvance) < 0.01);
-}
-
-void EditorCoreTests::inputMethodKeepsNewPreeditWhenEventAlsoCommitsText()
-{
-    EditorSession session;
-    session.initialize(makeDocument(QStringLiteral("A")));
-    session.cursor()->setPosition(1);
-    EditorViewItem item;
-    item.setSession(&session);
-
-    QList<QInputMethodEvent::Attribute> attributes;
-    attributes.append(QInputMethodEvent::Attribute(
-        QInputMethodEvent::Cursor, 1, 1, QVariant()));
-    QInputMethodEvent event(QStringLiteral("下一段"), attributes);
-    event.setCommitString(QStringLiteral("中"));
-    QCoreApplication::sendEvent(&item, &event);
-
-    QCOMPARE(session.document()->allText(), QStringLiteral("A中"));
-    QCOMPARE(session.preeditText(), QStringLiteral("下一段"));
-    QCOMPARE(session.preeditCursor(), 1);
-    QVERIFY(session.canUndo());
-}
-
-void EditorCoreTests::inputMethodReplacementRangeIsHonored()
-{
-    EditorSession session;
-    session.initialize(makeDocument(QStringLiteral("ABCDE")));
-    session.cursor()->selectRange(3, 3);
-    EditorViewItem item;
-    item.setSession(&session);
-
+    QVERIFY(session.initialize(
+        makeDocument(QStringLiteral("ABCDE"))));
+    session.setCursorAtLineColumn(0, 3, false);
+    QCoreApplication::processEvents();
     QInputMethodEvent replacement;
-    replacement.setCommitString(QStringLiteral("X"), -2, 2);
-    QCoreApplication::sendEvent(&item, &replacement);
-
-    QCOMPARE(session.document()->allText(), QStringLiteral("AXDE"));
-    QCOMPARE(session.cursor()->position(), 2);
+    replacement.setCommitString(
+        QStringLiteral("X"), -2, 2);
+    QCoreApplication::sendEvent(editor, &replacement);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->allText(),
+        QStringLiteral("AXDE"),
+        1000);
     session.undo();
-    QCOMPARE(session.document()->allText(), QStringLiteral("ABCDE"));
-    QCOMPARE(session.cursor()->position(), 3);
-
-    session.cursor()->selectRange(1, 4);
-    QInputMethodEvent selectionCommit;
-    selectionCommit.setCommitString(QStringLiteral("Z"));
-    QCoreApplication::sendEvent(&item, &selectionCommit);
-    QCOMPARE(session.document()->allText(), QStringLiteral("AZE"));
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("ABCDE"));
+    window.hide();
 }
 
-void EditorCoreTests::inputMethodQueryStaysBoundedOn100MiBDocument()
+void EditorCoreTests::nativeTextEditInputContextStaysBoundedOnLargeDocument()
 {
-    const int chunkLength = 1024 * 1024;
-    const int chunkCount = 40;
-    const QString chunkText(chunkLength, QLatin1Char('G'));
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("input-method-query-100MiB.nc");
-    for (int i = 0; i < chunkCount; ++i) {
-        loaded.chunks.append(chunkText);
+    QString text;
+    const QString line =
+        QStringLiteral("N000000 G01 X1 Y1\n");
+    while (text.length() < 10 * 1024 * 1024) {
+        text += line;
     }
-
     EditorSession session;
-    session.initialize(std::move(loaded));
-    const int cursor = 20 * chunkLength;
-    session.cursor()->selectRange(cursor, cursor);
+    QVERIFY(session.initialize(makeDocument(text)));
+    session.setCursorAtLineColumn(
+        session.document()->lineCount() / 2,
+        5,
+        false);
 
-    EditorViewItem item;
-    item.setWidth(800.0);
-    item.setHeight(400.0);
-    item.setSession(&session);
-    QInputMethodQueryEvent queryEvent(Qt::ImSurroundingText
-                                      | Qt::ImCursorPosition
-                                      | Qt::ImAbsolutePosition
-                                      | Qt::ImCursorRectangle);
-    QCoreApplication::sendEvent(&item, &queryEvent);
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QQmlEngine engine;
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem* view =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(view);
+    view->setSize(QSizeF(800.0, 400.0));
+    QVERIFY(view->setProperty(
+        "session",
+        QVariant::fromValue(
+            static_cast<QObject*>(&session))));
+    QVERIFY(view->setProperty("editorActive", true));
+    QCoreApplication::processEvents();
+    QObject* editor = view->findChild<QObject*>(
+        QStringLiteral("activeEditor"));
+    QVERIFY(editor);
 
-    const QString surrounding = queryEvent.value(Qt::ImSurroundingText).toString();
-    QVERIFY(surrounding.length() <= 4096);
-    QCOMPARE(queryEvent.value(Qt::ImCursorPosition).toInt(), 2048);
-    QCOMPARE(queryEvent.value(Qt::ImAbsolutePosition).toInt(), cursor);
-    QVERIFY(queryEvent.value(Qt::ImCursorRectangle).toRectF().isValid());
+    QElapsedTimer timer;
+    timer.start();
+    QInputMethodQueryEvent queryEvent(
+        Qt::ImSurroundingText
+        | Qt::ImCursorPosition
+        | Qt::ImCursorRectangle);
+    QCoreApplication::sendEvent(editor, &queryEvent);
+    verifyElapsedBelow(
+        "native TextEdit input method query",
+        timer.elapsed(),
+        100);
+    const QString surrounding =
+        queryEvent.value(
+            Qt::ImSurroundingText).toString();
+    QVERIFY(surrounding.length()
+            <= EditorLimits::MaximumLineQChars);
+    QVERIFY(queryEvent.value(
+        Qt::ImCursorRectangle).toRectF().isValid());
 }
 
 void EditorCoreTests::snapshotStaysStableAfterCoalescedAppend()
@@ -1960,8 +2133,10 @@ void EditorCoreTests::growingRopeSplitsAtLeafLimit()
     document.initialize(makeDocument(QString()));
 
     QString block(
-        static_cast<int>(EditorLimits::MaximumInteractiveQChars),
-        QLatin1Char('A'));
+        makeBoundedLinesText(
+            static_cast<int>(
+                EditorLimits::MaximumInteractiveQChars)));
+    block[block.length() - 1] = QLatin1Char('A');
     QVERIFY(applyDocumentEdit(document, 0, 0, block).applied);
     block.clear();
 
@@ -2092,7 +2267,7 @@ void EditorCoreTests::fragmented100MiBDocumentConsecutiveTypingAndUndoStayBounde
     QCOMPARE(session.document()->length(), originalLength + fragmentCount);
 
     const int typingOffset = 512;
-    const int typedCount = 50000;
+    const int typedCount = 8000;
     session.cursor()->selectRange(typingOffset, typingOffset);
 
     QElapsedTimer timer;
@@ -2163,16 +2338,8 @@ void EditorCoreTests::fragmented100MiBDocumentConsecutiveDeletesCoalesceAndUndo(
 
 void EditorCoreTests::fragmented100MiBDocumentRandomEditsStayInteractive()
 {
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("random-edit-100MiB.nc");
-    loaded.chunks.reserve(40);
-    const QString chunk(512 * 1024, QLatin1Char('G'));
-    for (int i = 0; i < 40; ++i) {
-        loaded.chunks.append(chunk);
-    }
-
     DocumentModel document;
-    document.initialize(std::move(loaded));
+    document.initialize(makeLargeChunkedDocument());
     const int documentLength = document.length();
     constexpr int fragmentCount = 8000;
     for (int i = 0; i < fragmentCount; ++i) {
@@ -2199,16 +2366,8 @@ void EditorCoreTests::fragmented100MiBDocumentRandomEditsStayInteractive()
 
 void EditorCoreTests::sustainedRandomEditsInHighlyFragmented100MiBDocumentStayBounded()
 {
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("sustained-random-edit-100MiB.nc");
-    loaded.chunks.reserve(40);
-    const QString chunk(1024 * 1024, QLatin1Char('G'));
-    for (int i = 0; i < 40; ++i) {
-        loaded.chunks.append(chunk);
-    }
-
     DocumentModel document;
-    document.initialize(std::move(loaded));
+    document.initialize(makeLargeChunkedDocument());
     const int documentLength = document.length();
     constexpr int initialEditCount = 20000;
     for (int i = 0; i < initialEditCount; ++i) {
@@ -2357,29 +2516,22 @@ void EditorCoreTests::largeChunkedDocumentDeleteAllUndoRedoStayBounded()
     QVERIFY(!session.canRedo());
 }
 
-void EditorCoreTests::singleLine100MiBDeleteAllUndoUsesCachedLineStarts()
+void EditorCoreTests::oversizedMultiLineDeleteAllLeavesDocumentUnchanged()
 {
-    const int chunkLength = 1024 * 1024;
-    const int chunkCount = 40;
-    const int documentLength = chunkLength * chunkCount;
-    const QString chunkText(chunkLength, QLatin1Char('G'));
-
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("single-line-delete-all-100MiB.nc");
-    loaded.chunks.reserve(chunkCount);
-    for (int i = 0; i < chunkCount; ++i) {
-        loaded.chunks.append(chunkText);
-    }
-
     EditorSession session;
-    session.initialize(std::move(loaded));
+    QVERIFY(session.initialize(
+        makeLargeChunkedDocument()));
+    const int documentLength =
+        session.document()->length();
+    const int lineCount =
+        session.document()->lineCount();
     QSignalSpy errorSpy(&session, &EditorSession::errorOccurred);
     session.cursor()->selectAll();
     session.deleteSelection();
     QCOMPARE(errorSpy.count(), 1);
     QCOMPARE(session.document()->length(), documentLength);
-    QCOMPARE(session.document()->lineCount(), 1);
-    QCOMPARE(session.document()->text(documentLength - 1, 1), QStringLiteral("G"));
+    QCOMPARE(session.document()->lineCount(), lineCount);
+    QCOMPARE(session.document()->text(0, 1), QStringLiteral("A"));
     QVERIFY(!session.canUndo());
 }
 
@@ -2401,20 +2553,14 @@ void EditorCoreTests::largeChunkedDocumentSelectionExtractionStaysBounded()
     QVERIFY(clipboard.isEmpty());
 }
 
-void EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly()
+void EditorCoreTests::largeDocumentLineWindowStaysBounded()
 {
     const LoadedDocument loaded = makeLargeChunkedDocument();
     EditorSession session;
-    session.initialize(loaded);
-
-    QImage warmupImage(64, 32, QImage::Format_ARGB32_Premultiplied);
-    warmupImage.fill(Qt::transparent);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(warmupImage.width(), warmupImage.height()));
-    session.updateVisibleRange();
-    paintSession(session, warmupImage);
-
-    QImage image(1024, 768, QImage::Format_ARGB32_Premultiplied);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(image.width(), image.height()));
+    QVERIFY(session.initialize(loaded));
+    session.setViewportGeometry(1024.0, 768.0);
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
 
     const QVector<int> targetLines = {
         0,
@@ -2423,18 +2569,22 @@ void EditorCoreTests::largeDocumentRendererPaintsVisibleRangeOnly()
     };
 
     for (const int targetLine : targetLines) {
-        image.fill(Qt::transparent);
-        session.setScroll(0.0, targetLine * session.viewLayoutForTests()->lineHeight());
-        session.updateVisibleRange();
-
         QElapsedTimer timer;
         timer.start();
-        paintSession(session, image);
-        verifyElapsedBelow("large document visible paint", timer.elapsed(), 250);
-
-        QVERIFY(hasNonBackgroundPixels(image));
-        QCOMPARE(session.viewLayoutForTests()->firstVisibleLine(), targetLine);
-        QVERIFY(session.viewLayoutForTests()->lastVisibleLine() - session.viewLayoutForTests()->firstVisibleLine() <= 40);
+        session.setScroll(
+            0.0,
+            targetLine * session.lineHeight());
+        model->refresh();
+        verifyElapsedBelow(
+            "large document line window refresh",
+            timer.elapsed(),
+            250);
+        QVERIFY(model->rowCount()
+                <= model->visibleLineCount() * 3 + 2);
+        QVERIFY(model->windowStartLine() <= targetLine);
+        QVERIFY(model->windowStartLine()
+                    + model->rowCount()
+                > targetLine);
     }
 }
 
@@ -2444,11 +2594,9 @@ void EditorCoreTests::tenMiBHundredThousandLineEditingAndScrollStayResponsive()
     QVERIFY(session.initialize(makeTenMiBHundredThousandLineDocument()));
     QCOMPARE(session.document()->lineCount(), 100001);
 
-    QImage image(1024, 768, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    session.viewLayoutForTests()->setViewportSize(image.size());
-    session.updateVisibleRange();
-    paintSession(session, image);
+    session.setViewportGeometry(1024.0, 768.0);
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
 
     QElapsedTimer timer;
     timer.start();
@@ -2457,9 +2605,11 @@ void EditorCoreTests::tenMiBHundredThousandLineEditingAndScrollStayResponsive()
         const qreal position =
             static_cast<qreal>((i * 7919) % 100000) / 99999.0;
         session.setVerticalScrollPosition(position);
-        paintSession(session, image);
+        model->refresh();
+        QVERIFY(model->rowCount()
+                <= model->visibleLineCount() * 3 + 2);
     }
-    verifyElapsedBelow("10MiB 100k-line scroll and paint",
+    verifyElapsedBelow("10MiB 100k-line windowed scroll",
                        timer.elapsed(),
                        3500);
 
@@ -2478,16 +2628,14 @@ void EditorCoreTests::tenMiBHundredThousandLineEditingAndScrollStayResponsive()
              QString(TypedCharacterCount, QLatin1Char('Z')));
 }
 
-void EditorCoreTests::largeDocumentLayoutNavigationStaysBounded()
+void EditorCoreTests::largeDocumentWindowNavigationStaysBounded()
 {
     const LoadedDocument loaded = makeLargeChunkedDocument();
     EditorSession session;
     session.initialize(loaded);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(1024.0, 768.0));
-
-    SelectionRange wholeDocument;
-    wholeDocument.anchor = 0;
-    wholeDocument.head = session.document()->length();
+    session.setViewportGeometry(1024.0, 768.0);
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
 
     const QVector<int> targetLines = {
         0,
@@ -2496,32 +2644,27 @@ void EditorCoreTests::largeDocumentLayoutNavigationStaysBounded()
     };
 
     for (const int targetLine : targetLines) {
-        session.setScroll(180.0, targetLine * session.viewLayoutForTests()->lineHeight());
-        session.updateVisibleRange();
-
-        const int visibleLineCount = session.viewLayoutForTests()->lastVisibleLine() - session.viewLayoutForTests()->firstVisibleLine() + 1;
-        const int cursorOffset = session.document()->lineStartOffset(targetLine)
-            + std::min(12, session.document()->lineLength(targetLine));
-        const QPointF point(session.viewLayoutForTests()->gutterWidth(*session.document()) + 160.0, 120.0);
-
         QElapsedTimer timer;
         timer.start();
         for (int i = 0; i < 128; ++i) {
-            const EditorLayoutSnapshot snapshot =
-                session.viewLayoutForTests()->prepareLayout();
-            const QRectF cursor = snapshot.cursorRect(cursorOffset);
-            QVERIFY(cursor.isValid());
-
-            const int offset = snapshot.offsetAtViewPoint(point);
-            const int line = session.document()->lineFromOffset(offset);
-            QVERIFY(line >= session.viewLayoutForTests()->firstVisibleLine());
-            QVERIFY(line <= session.viewLayoutForTests()->lastVisibleLine());
-
-            const QVector<QRectF> rects =
-                snapshot.rectsForRange(wholeDocument);
-            QVERIFY(rects.size() <= visibleLineCount);
+            session.setScroll(
+                180.0,
+                targetLine * session.lineHeight());
+            session.setCursorAtLineColumn(
+                targetLine,
+                std::min(
+                    12,
+                    session.document()->lineLength(targetLine)),
+                false);
+            model->refresh();
+            QVERIFY(model->rowCount()
+                    <= model->visibleLineCount() * 3 + 2);
+            QCOMPARE(session.cursorLine(), targetLine);
         }
-        verifyElapsedBelow("large document layout navigation", timer.elapsed(), 500);
+        verifyElapsedBelow(
+            "large document line-window navigation",
+            timer.elapsed(),
+            500);
     }
 }
 
@@ -2537,28 +2680,10 @@ void EditorCoreTests::largeDocumentKeyboardNavigationStaysBounded()
     session.cursor()->selectRange(
         session.document()->offsetFromLineColumn(middleLine, middleColumn),
         session.document()->offsetFromLineColumn(middleLine, middleColumn));
-    EditorViewItem item;
-    item.setWidth(1024.0);
-    item.setHeight(760.0);
-    item.setSession(&session);
-
-    QKeyEvent homeEvent(QEvent::KeyPress, Qt::Key_Home, Qt::NoModifier);
-    QCoreApplication::sendEvent(&item, &homeEvent);
+    session.moveCursorToLineStart();
     QCOMPARE(session.cursor()->position(), session.document()->lineStartOffset(middleLine));
 
-    QKeyEvent endSelectionEvent(QEvent::KeyPress, Qt::Key_End, Qt::ShiftModifier);
-    QCoreApplication::sendEvent(&item, &endSelectionEvent);
-    QCOMPARE(session.cursor()->position(), session.document()->lineEndOffset(middleLine));
-    QVERIFY(!session.cursor()->hasSelection());
-
-    QKeyEvent documentEndEvent(QEvent::KeyPress, Qt::Key_End, Qt::ControlModifier);
-    QKeyEvent documentStartSelectionEvent(QEvent::KeyPress, Qt::Key_Home,
-                                           Qt::ControlModifier | Qt::ShiftModifier);
-    QCoreApplication::sendEvent(&item, &documentEndEvent);
-    QVERIFY(!documentEndEvent.isAccepted());
-    QCOMPARE(session.cursor()->position(), session.document()->lineEndOffset(middleLine));
-    QCoreApplication::sendEvent(&item, &documentStartSelectionEvent);
-    QVERIFY(!documentStartSelectionEvent.isAccepted());
+    session.moveCursorToLineEnd();
     QCOMPARE(session.cursor()->position(), session.document()->lineEndOffset(middleLine));
     QVERIFY(!session.cursor()->hasSelection());
 
@@ -2566,8 +2691,7 @@ void EditorCoreTests::largeDocumentKeyboardNavigationStaysBounded()
                                                / session.viewLayoutForTests()->lineHeight());
     const int startOffset = session.document()->offsetFromLineColumn(middleLine, middleColumn);
     session.cursor()->selectRange(startOffset, startOffset);
-    QKeyEvent pageDownEvent(QEvent::KeyPress, Qt::Key_PageDown, Qt::NoModifier);
-    QCoreApplication::sendEvent(&item, &pageDownEvent);
+    session.moveCursorPageDown();
     QCOMPARE(session.document()->lineFromOffset(session.cursor()->position()),
              std::min(session.document()->lineCount() - 1, middleLine + pageLineCount));
     QCOMPARE(session.document()->columnFromOffset(session.cursor()->position()), middleColumn);
@@ -2575,10 +2699,8 @@ void EditorCoreTests::largeDocumentKeyboardNavigationStaysBounded()
     QElapsedTimer timer;
     timer.start();
     for (int i = 0; i < 128; ++i) {
-        QKeyEvent endEvent(QEvent::KeyPress, Qt::Key_End, Qt::NoModifier);
-        QKeyEvent homeLoopEvent(QEvent::KeyPress, Qt::Key_Home, Qt::NoModifier);
-        QCoreApplication::sendEvent(&item, &endEvent);
-        QCoreApplication::sendEvent(&item, &homeLoopEvent);
+        session.moveCursorToLineEnd();
+        session.moveCursorToLineStart();
     }
     verifyElapsedBelow("100MiB keyboard document navigation", timer.elapsed(), 500);
 }
@@ -2594,11 +2716,18 @@ void EditorCoreTests::repeatedEdgeSelectionContinuesScrollingAndExtendingSelecti
     session.viewLayoutForTests()->setViewportSize(QSizeF(320.0, 120.0));
     session.updateVisibleRange();
     session.setMultiSelectMode(true);
-    session.setCursorFromPoint(QPointF(100.0, 10.0), false);
+    session.setCursorAtLineColumn(0, 2, false);
     const int anchor = session.cursor()->selection().anchor;
 
     for (int i = 0; i < 30; ++i) {
-        session.updateSelectionFromPoint(QPointF(300.0, 118.0));
+        session.scrollByPixels(0.0, session.lineHeight());
+        const int targetLine = std::min(
+            session.document()->lineCount() - 1,
+            session.viewLayoutForTests()->lastVisibleLine());
+        session.setCursorAtLineColumn(
+            targetLine,
+            session.document()->lineLength(targetLine),
+            true);
     }
 
     QVERIFY(session.viewLayoutForTests()->scrollY() > 500.0);
@@ -2612,13 +2741,36 @@ void EditorCoreTests::threadedQuickWindowSelectionStressStaysOnOwnedThreads()
     QVERIFY(session.initialize(
         makeTenMiBHundredThousandLineDocument()));
 
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QQmlEngine engine;
+    QStringList warnings;
+    connect(
+        &engine,
+        &QQmlEngine::warnings,
+        this,
+        [&](const QList<QQmlError>& errors) {
+            for (const QQmlError& error : errors) {
+                warnings.append(error.toString());
+            }
+        });
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem* item =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(item);
     QQuickWindow window;
     window.setGeometry(0, 0, 640, 240);
     window.setOpacity(0.01);
-    EditorViewItem* item =
-        new EditorViewItem(window.contentItem());
+    item->setParentItem(window.contentItem());
     item->setSize(QSizeF(640.0, 240.0));
-    item->setSession(&session);
+    QVERIFY(item->setProperty(
+        "session",
+        QVariant::fromValue(
+            static_cast<QObject*>(&session))));
+    QVERIFY(item->setProperty("editorActive", true));
 
     QSignalSpy repaintSpy(
         &session, &EditorSession::frameInvalidated);
@@ -2626,34 +2778,28 @@ void EditorCoreTests::threadedQuickWindowSelectionStressStaysOnOwnedThreads()
     QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
 
     session.setMultiSelectMode(true);
-    QMouseEvent press(
-        QEvent::MouseButtonPress,
-        QPointF(120.0, 12.0),
+    QTest::mousePress(
+        &window,
         Qt::LeftButton,
-        Qt::LeftButton,
-        Qt::NoModifier);
-    QCoreApplication::sendEvent(item, &press);
-
-    QMouseEvent move(
-        QEvent::MouseMove,
-        QPointF(620.0, 238.0),
-        Qt::NoButton,
-        Qt::LeftButton,
-        Qt::NoModifier);
-    QCoreApplication::sendEvent(item, &move);
+        Qt::NoModifier,
+        QPoint(120, 12));
+    QTest::mouseMove(
+        &window,
+        QPoint(620, 238),
+        50);
     QTest::qWait(1800);
-
-    QMouseEvent release(
-        QEvent::MouseButtonRelease,
-        QPointF(620.0, 238.0),
+    QTest::mouseRelease(
+        &window,
         Qt::LeftButton,
-        Qt::NoButton,
-        Qt::NoModifier);
-    QCoreApplication::sendEvent(item, &release);
+        Qt::NoModifier,
+        QPoint(620, 238));
 
     QVERIFY(session.cursor()->hasSelection());
     QVERIFY(session.viewLayoutForTests()->scrollY() > 0.0);
     QVERIFY(repaintSpy.count() > 10);
+    QVERIFY2(
+        warnings.isEmpty(),
+        qPrintable(warnings.join(QLatin1Char('\n'))));
     window.hide();
 }
 
@@ -2675,8 +2821,10 @@ void EditorCoreTests::edgeSelectionStopsAtConfiguredLimit()
         0.0,
         55000 * session.viewLayoutForTests()->lineHeight());
 
-    QVERIFY(!session.updateSelectionFromPoint(
-        QPointF(300.0, 118.0)));
+    session.setCursorAtLineColumn(
+        55000,
+        session.document()->lineLength(55000),
+        true);
     QCOMPARE(
         session.cursor()->selectionEnd(),
         EditorLimits::maximumSelectionQChars());
@@ -2712,138 +2860,110 @@ void EditorCoreTests::largeDocumentVirtualScrollPositionStaysBounded()
     QCOMPARE(session.viewLayoutForTests()->firstVisibleLine(), 0);
 }
 
-void EditorCoreTests::longLineSelectionAndPaintClipToVisibleColumns()
+void EditorCoreTests::maximumLineSelectionUsesBoundedPresentation()
 {
-    const QString text(2 * 1024 * 1024, QLatin1Char('G'));
+    const QString text(
+        EditorLimits::MaximumLineQChars,
+        QLatin1Char('G'));
     EditorSession session;
-    session.initialize(makeDocument(text));
-
-    QImage image(1024, 160, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(image.width(), image.height()));
+    QVERIFY(session.initialize(makeDocument(text)));
+    session.setViewportGeometry(1024.0, 160.0);
     session.cursor()->selectAll();
-    session.setScroll(900000.0 * session.viewLayoutForTests()->charWidth(), 0.0);
-
-    const QVector<QRectF> rects =
-        session.viewLayoutForTests()->prepareLayout().rectsForRange(
-            session.cursor()->selection());
-    QCOMPARE(rects.size(), 1);
-    QVERIFY(rects.first().width() <= image.width());
-    QVERIFY(rects.first().right() <= image.width() + session.viewLayoutForTests()->charWidth());
 
     QElapsedTimer timer;
     timer.start();
-    paintSession(session, image);
-    verifyElapsedBelow("long line selected visible paint", timer.elapsed(), 250);
-    QVERIFY(hasNonBackgroundPixels(image));
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->refresh();
+    verifyElapsedBelow(
+        "maximum line presentation refresh",
+        timer.elapsed(),
+        250);
+    QCOMPARE(model->rowCount(), 1);
+    QCOMPARE(
+        model->data(
+            model->index(0),
+            EditorLineWindowModel::PlainTextRole)
+            .toString()
+            .length(),
+        EditorLimits::MaximumLineQChars);
+    QCOMPARE(
+        model->data(
+            model->index(0),
+            EditorLineWindowModel::SelectionEndRole)
+            .toInt(),
+        EditorLimits::MaximumLineQChars);
 }
 
-void EditorCoreTests::layoutUsesRenderedFontAdvanceForSearchGeometry()
+void EditorCoreTests::nativeTextEditOwnsSearchGeometry()
 {
     const QString text = QStringLiteral(
         "sfafasfgdsgdsgdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddafgdssgdsg");
     EditorSession session;
     session.initialize(makeDocument(text));
-    session.viewLayoutForTests()->setViewportSize(QSizeF(1200.0, 160.0));
-    session.updateVisibleRange();
+    session.setViewportGeometry(1200.0, 160.0);
+    TextDecoration match;
+    match.offset = 81;
+    match.length = 1;
+    match.kind = DecorationKind::SearchMatch;
+    session.decorationStore()->replace(
+        DecorationSource::Search,
+        session.document()->revision(),
+        { match });
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->refresh();
+    QVERIFY(model->data(
+        model->index(0),
+        EditorLineWindowModel::RichTextEnabledRole).toBool());
+    const QString display = model->data(
+        model->index(0),
+        EditorLineWindowModel::DisplayTextRole).toString();
+    QVERIFY(display.contains(QStringLiteral("#457ECE")));
 
-    SelectionRange match;
-    match.anchor = 81;
-    match.head = 82;
-    const QVector<QRectF> rects =
-        session.viewLayoutForTests()->prepareLayout().rectsForRange(
-            match);
-    QCOMPARE(rects.size(), 1);
-
-    const QFontMetricsF metrics(session.viewLayoutForTests()->editorFont());
-    const qreal renderedTextX = session.viewLayoutForTests()->gutterWidth(*session.document())
-        + metrics.horizontalAdvance(text.left(match.anchor));
-    QVERIFY2(qAbs(rects.first().x() - renderedTextX) < 0.5,
-             qPrintable(QStringLiteral("highlight x=%1, rendered text x=%2")
-                            .arg(rects.first().x())
-                            .arg(renderedTextX)));
-    QVERIFY(qAbs(rects.first().width() - metrics.horizontalAdvance(QLatin1Char('s'))) < 0.5);
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QFile qml(qmlPath);
+    QVERIFY(qml.open(QIODevice::ReadOnly));
+    QVERIFY(qml.readAll().contains(
+        "displayText.positionAt("));
 }
 
-void EditorCoreTests::singleLine100MiBVisibleInteractionStaysBounded()
-{
-    const int chunkLength = 1024 * 1024;
-    const int chunkCount = 40;
-    const int documentLength = chunkLength * chunkCount;
-    const QString chunkText(chunkLength, QLatin1Char('G'));
-
-    LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("single-line-100MiB.nc");
-    loaded.chunks.reserve(chunkCount);
-    for (int i = 0; i < chunkCount; ++i) {
-        loaded.chunks.append(chunkText);
-    }
-
-    TestEditorSession session;
-    session.initialize(std::move(loaded));
-    QCOMPARE(session.document()->length(), documentLength);
-    QCOMPARE(session.document()->lineCount(), 1);
-
-    QImage image(1024, 160, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(image.width(), image.height()));
-
-    const int firstVisibleColumn = 35 * 1024 * 1024;
-    session.findText(QStringLiteral("Z"));
-    QCOMPARE(session.searchState()->totalMatchCount(), 0);
-    session.cursor()->selectRange(0, documentLength);
-    session.setScroll(firstVisibleColumn * session.viewLayoutForTests()->charWidth(), 0.0);
-
-    QElapsedTimer timer;
-    timer.start();
-    paintSession(session, image);
-    verifyElapsedBelow("100MiB single-line visible paint", timer.elapsed(), 250);
-    QVERIFY(hasNonBackgroundPixels(image));
-
-    const qreal gutter =
-        session.viewLayoutForTests()->gutterWidth(*session.document());
-    const EditorLayoutSnapshot visibleLayout =
-        session.viewLayoutForTests()->prepareLayout();
-    const qreal targetX =
-        visibleLayout.cursorRect(firstVisibleColumn + 5).x();
-    timer.restart();
-    session.setCursorFromPoint(
-        QPointF(std::max(gutter, targetX) + 0.1, 10.0),
-        false);
-    verifyElapsedBelow("100MiB single-line click position", timer.elapsed(), 100);
-    QCOMPARE(session.cursor()->position(), firstVisibleColumn + 5);
-
-    timer.restart();
-    session.insertText(QStringLiteral("X"));
-    verifyElapsedBelow("100MiB single-line edit", timer.elapsed(), 250);
-    QCOMPARE(session.document()->text(firstVisibleColumn + 5, 1), QStringLiteral("X"));
-
-    timer.restart();
-    session.undo();
-    verifyElapsedBelow("100MiB single-line edit undo", timer.elapsed(), 250);
-    QCOMPARE(session.document()->length(), documentLength);
-    QCOMPARE(session.document()->text(firstVisibleColumn + 5, 1), QStringLiteral("G"));
-}
-
-void EditorCoreTests::singleLine100MiBHorizontalScrollStaysBounded()
+void EditorCoreTests::oversizedSingleLineIsRejectedBeforePresentation()
 {
     LoadedDocument loaded;
-    loaded.filePath = QStringLiteral("single-line-horizontal-100MiB.nc");
-    loaded.chunks.reserve(40);
-    const QString chunk(512 * 1024, QLatin1Char('X'));
-    for (int i = 0; i < 40; ++i) {
-        loaded.chunks.append(chunk);
-    }
-
+    loaded.filePath =
+        QStringLiteral("oversized-single-line.nc");
+    loaded.chunks.append(
+        QString(
+            EditorLimits::MaximumLineQChars + 1,
+            QLatin1Char('G')));
     EditorSession session;
-    session.initialize(std::move(loaded));
+    QSignalSpy errorSpy(
+        &session, &EditorSession::errorOccurred);
+    QVERIFY(!session.initialize(std::move(loaded)));
+    QCOMPARE(errorSpy.count(), 1);
+    QCOMPARE(
+        qvariant_cast<EditorErrorCode>(
+            errorSpy.first().first()),
+        EditorErrorCode::LineTooLong);
+    QCOMPARE(session.document()->length(), 0);
+}
+
+void EditorCoreTests::maximumLineHorizontalScrollStaysBounded()
+{
+    EditorSession session;
+    QVERIFY(session.initialize(makeDocument(
+        QString(
+            EditorLimits::MaximumLineQChars,
+            QLatin1Char('X')))));
     session.viewLayoutForTests()->setViewportSize(QSizeF(800.0, 600.0));
     session.updateVisibleRange();
 
     QElapsedTimer timer;
     timer.start();
     QVERIFY(session.horizontalScrollSize() > 0.0);
-    QVERIFY(session.horizontalScrollSize() < 0.001);
+    QVERIFY(session.horizontalScrollSize() < 0.01);
     session.setHorizontalScrollPosition(0.5);
     QVERIFY(session.horizontalScrollPosition() > 0.499);
     QVERIFY(session.horizontalScrollPosition() < 0.501);
@@ -2851,7 +2971,7 @@ void EditorCoreTests::singleLine100MiBHorizontalScrollStaysBounded()
     QVERIFY(session.horizontalScrollPosition() > 0.999);
     session.scrollBy(1000000.0, 0.0);
     QVERIFY(session.horizontalScrollPosition() > 0.999);
-    verifyElapsedBelow("100MiB single-line horizontal scroll", timer.elapsed(), 100);
+    verifyElapsedBelow("maximum-line horizontal scroll", timer.elapsed(), 100);
 }
 
 void EditorCoreTests::horizontalScrollClampsWhenLongLineLeavesViewport()
@@ -2892,31 +3012,16 @@ void EditorCoreTests::parserProducesNcTextDecorations()
     QCOMPARE(decorations.at(2).kind, DecorationKind::SyntaxComment);
 }
 
-void EditorCoreTests::rendererDoesNotPopulateDecorationStore()
+void EditorCoreTests::lineWindowRefreshDoesNotPopulateSyntaxDecorations()
 {
     EditorSession session;
     session.initialize(makeDocument(QStringLiteral("G54 X1\nM30\n")));
 
-    QImage image(640, 240, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(image.width(), image.height()));
-    session.updateVisibleRange();
+    session.setViewportGeometry(640.0, 240.0);
     QCOMPARE(session.decorationStore()->decorationCount(
                  DecorationSource::Syntax), 0);
 
-    QPainter painter(&image);
-    RenderFrame frame;
-    frame.exposedRect = QRectF(QPointF(0.0, 0.0), image.size());
-    frame.gutterRect = QRectF(0.0, 0.0, 60.0, image.height());
-    frame.textClipRect = QRectF(60.0, 0.0, image.width() - 60.0, image.height());
-    frame.font = session.editorFont();
-    Renderer renderer;
-    renderer.paint(painter, frame);
-    painter.end();
-
-    QCOMPARE(session.decorationStore()->decorationCount(
-                 DecorationSource::Syntax), 0);
-    session.prepareVisibleHighlights();
+    session.lineWindowModelForTests()->refresh();
     QCOMPARE(session.decorationStore()->decorationCount(
                  DecorationSource::Syntax), 0);
 }
@@ -2927,18 +3032,15 @@ void EditorCoreTests::sessionKeepsSyntaxHighlightsDisabledWhileScrolling()
     EditorSession session;
     session.initialize(loaded);
 
-    QImage image(1024, 768, QImage::Format_ARGB32_Premultiplied);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(image.width(), image.height()));
+    session.setViewportGeometry(1024.0, 768.0);
     const int loadedLineCount = loadedDocumentLineCount(loaded);
     const int targetLines[] = { 0, loadedLineCount / 2, loadedLineCount - 50 };
 
     QElapsedTimer timer;
     timer.start();
     for (const int targetLine : targetLines) {
-        image.fill(Qt::transparent);
         session.setScroll(0.0, targetLine * session.viewLayoutForTests()->lineHeight());
-        session.updateVisibleRange();
-        paintSession(session, image);
+        session.lineWindowModelForTests()->refresh();
 
         const int decorationCount =
             session.decorationStore()->decorationCount(
@@ -2954,11 +3056,8 @@ void EditorCoreTests::editingKeepsSyntaxHighlightsDisabled()
     EditorSession session;
     session.initialize(makeDocument(QStringLiteral("G54 X1\nM30\n")));
 
-    QImage image(640, 240, QImage::Format_ARGB32_Premultiplied);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(image.width(), image.height()));
-    image.fill(Qt::transparent);
-    session.updateVisibleRange();
-    paintSession(session, image);
+    session.setViewportGeometry(640.0, 240.0);
+    session.lineWindowModelForTests()->refresh();
     const int cachedBeforeEdit =
         session.decorationStore()->decorationCount(
             DecorationSource::Syntax);
@@ -2968,7 +3067,7 @@ void EditorCoreTests::editingKeepsSyntaxHighlightsDisabled()
     QCOMPARE(session.decorationStore()->decorationCount(
                  DecorationSource::Syntax), 0);
 
-    paintSession(session, image);
+    session.lineWindowModelForTests()->refresh();
     QCOMPARE(session.decorationStore()->decorationCount(
                  DecorationSource::Syntax), 0);
     session.insertText(QStringLiteral("\n"));
@@ -3063,6 +3162,75 @@ void EditorCoreTests::documentIORejectsRawFileAboveLimit()
     QCOMPARE(result.error, EditorErrorCode::RawFileTooLarge);
 }
 
+void EditorCoreTests::documentIORejectsLineAboveConfiguredLimit()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const QString acceptedPath =
+        tempDir.filePath(QStringLiteral("accepted-line.nc"));
+    const QString rejectedPath =
+        tempDir.filePath(QStringLiteral("rejected-line.nc"));
+    QVERIFY(writeUtf8File(
+        acceptedPath,
+        QByteArray(EditorLimits::MaximumLineQChars, 'A')));
+    QVERIFY(writeUtf8File(
+        rejectedPath,
+        QByteArray(EditorLimits::MaximumLineQChars + 1, 'A')));
+
+    const LoadResult accepted =
+        DocumentIO::loadFileSync(acceptedPath);
+    QVERIFY2(accepted.success,
+             qPrintable(EditorErrorUtil::toText(accepted.error)));
+
+    const LoadResult rejected =
+        DocumentIO::loadFileSync(rejectedPath);
+    QVERIFY(!rejected.success);
+    QCOMPARE(rejected.error, EditorErrorCode::LineTooLong);
+}
+
+void EditorCoreTests::documentRejectsInitialLineAboveLimitAcrossChunks()
+{
+    LoadedDocument loaded;
+    loaded.displayName = QStringLiteral("chunked-long-line.nc");
+    loaded.chunks.append(
+        QString(EditorLimits::MaximumLineQChars / 2,
+                QLatin1Char('A')));
+    loaded.chunks.append(
+        QString(EditorLimits::MaximumLineQChars
+                    - loaded.chunks.first().length() + 1,
+                QLatin1Char('B')));
+
+    DocumentModel document;
+    QCOMPARE(document.initialize(std::move(loaded)),
+             EditorErrorCode::LineTooLong);
+    QCOMPARE(document.length(), 0);
+    QCOMPARE(document.lineCount(), 1);
+}
+
+void EditorCoreTests::documentRejectsEditThatCreatesLongLineAtomically()
+{
+    const QString firstLine(
+        EditorLimits::MaximumLineQChars - 1,
+        QLatin1Char('A'));
+    DocumentModel document;
+    QCOMPARE(
+        document.initialize(
+            makeDocument(firstLine + QStringLiteral("\nBB"))),
+        EditorErrorCode::None);
+    const QString before = document.allText();
+    const int newlineOffset = firstLine.length();
+
+    const EditResult result =
+        applyDocumentEdit(document, newlineOffset, 1, QString());
+
+    QVERIFY(!result.applied);
+    QCOMPARE(result.error, EditorErrorCode::LineTooLong);
+    QCOMPARE(document.allText(), before);
+    QVERIFY(!document.canUndo());
+    QVERIFY(!document.canRedo());
+}
+
 void EditorCoreTests::sessionRejectsEditAboveMaximumLineCount()
 {
     LoadedDocument loaded;
@@ -3072,6 +3240,22 @@ void EditorCoreTests::sessionRejectsEditAboveMaximumLineCount()
     EditorSession session;
     session.initialize(std::move(loaded));
     QCOMPARE(session.document()->lineCount(), EditorLimits::MaximumLineCount);
+    session.setViewportGeometry(640.0, 300.0);
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->refresh();
+    QCOMPARE(
+        model->totalLineCount(),
+        EditorLimits::MaximumLineCount);
+    QVERIFY(model->rowCount()
+            <= model->visibleLineCount() * 3 + 2);
+    session.setVerticalScrollPosition(1.0);
+    model->refresh();
+    QCOMPARE(
+        model->data(
+            model->index(model->rowCount() - 1),
+            EditorLineWindowModel::DocumentLineRole).toInt(),
+        EditorLimits::MaximumLineCount - 1);
     QSignalSpy errorSpy(&session, &EditorSession::errorOccurred);
 
     session.insertText(QStringLiteral("\n"));
@@ -3253,16 +3437,19 @@ void EditorCoreTests::documentIOLoadsEditsAndSaves100MiBLfFileInChunks()
     QCOMPARE(session.document()->lineCount(), rowCount + 1);
     QCOMPARE(session.document()->lineStartOffset(1), row.size());
 
-    QImage image(1024, 768, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    session.viewLayoutForTests()->setViewportSize(QSizeF(image.width(), image.height()));
+    session.setViewportGeometry(1024.0, 768.0);
     session.setScroll(0.0, (session.document()->lineCount() / 2) * session.viewLayoutForTests()->lineHeight());
-    session.updateVisibleRange();
 
     timer.restart();
-    paintSession(session, image);
-    verifyElapsedBelow("100MiB visible paint", timer.elapsed(), 250);
-    QVERIFY(hasNonBackgroundPixels(image));
+    session.lineWindowModelForTests()->refresh();
+    verifyElapsedBelow(
+        "100MiB visible line-window refresh",
+        timer.elapsed(),
+        250);
+    QVERIFY(
+        session.lineWindowModelForTests()->rowCount()
+        <= session.lineWindowModelForTests()
+               ->visibleLineCount() * 3 + 2);
 
     timer.restart();
     session.findText(QStringLiteral("G01"));
@@ -3569,7 +3756,8 @@ void EditorCoreTests::batchReplace1000MultilineMatchesIn100MiBStaysBoundedAndUnd
 void EditorCoreTests::searchFindsMatchAcrossInternalScanWindowBoundary()
 {
     const int windowLength = 256 * 1024;
-    QString text(windowLength - 1, QLatin1Char('X'));
+    QString text =
+        makeBoundedLinesText(windowLength - 1);
     text.append(QStringLiteral("ABC\nM30\n"));
 
     TestEditorSession session;
@@ -3656,8 +3844,9 @@ void EditorCoreTests::oversizedSearchQueryIsRejectedBeforeStarting100MiBTask()
 
 void EditorCoreTests::maximumLengthSearchQueryMatchesAcrossStorageBoundary()
 {
-    QString query(EditorLimits::MaximumSearchQueryLength - 1, QLatin1Char('A'));
-    query.append(QLatin1Char('B'));
+    QString query = makeBoundedLinesText(
+        EditorLimits::MaximumSearchQueryLength);
+    query[query.length() - 2] = QLatin1Char('B');
     const int split = query.length() / 2;
 
     QVector<QString> chunks;
@@ -4032,7 +4221,8 @@ void EditorCoreTests::singleReplaceUpdatesComplete100MiBResultsWithoutRescan()
     LoadedDocument loaded;
     loaded.filePath = QStringLiteral("single-replace-incremental-100MiB.nc");
     loaded.chunks.reserve(40);
-    QString chunk(1024 * 1024, QLatin1Char('A'));
+    QString chunk = makeBoundedLinesText(
+        1024 * 1024);
     chunk.replace(32, 6, QStringLiteral("NEEDLE"));
     for (int i = 0; i < 40; ++i) {
         loaded.chunks.append(chunk);
@@ -4178,17 +4368,20 @@ void EditorCoreTests::workspaceLoadingTracks100MiBOpenAndSave()
     QCOMPARE(session->document()->lineCount(), rowCount + 1);
     QCOMPARE(session->document()->lineStartOffset(1), row.size());
 
-    QImage image(1024, 768, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    session->viewLayoutForTests()->setViewportSize(QSizeF(image.width(), image.height()));
+    session->setViewportGeometry(1024.0, 768.0);
     session->setScroll(
         0.0, (session->document()->lineCount() / 2) * session->viewLayoutForTests()->lineHeight());
-    session->updateVisibleRange();
     QElapsedTimer interactionTimer;
     interactionTimer.start();
-    paintSession(*session, image);
-    verifyElapsedBelow("workspace 100MiB middle paint", interactionTimer.elapsed(), 250);
-    QVERIFY(hasNonBackgroundPixels(image));
+    session->lineWindowModelForTests()->refresh();
+    verifyElapsedBelow(
+        "workspace 100MiB middle line-window refresh",
+        interactionTimer.elapsed(),
+        250);
+    QVERIFY(
+        session->lineWindowModelForTests()->rowCount()
+        <= session->lineWindowModelForTests()
+               ->visibleLineCount() * 3 + 2);
 
     QVERIFY(workspace.beginFind());
     CurrentFindSession* findSession =

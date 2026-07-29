@@ -10,6 +10,7 @@ public:
     static constexpr qint64 MaximumInteractiveQChars = 512LL * 1024LL;
     static constexpr qint64 MaximumClipboardQChars = MaximumInteractiveQChars;
     static constexpr int MaximumSearchQueryLength = 64 * 1024;
+    static constexpr int MaximumLineQChars = 16 * 1024;
     static constexpr int MaximumLineCount = 5'000'000;
     static constexpr int MaximumRopeNodeCount = 100'000;
     static constexpr int MaximumUndoCommandCount = 50;

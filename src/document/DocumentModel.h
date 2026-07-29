@@ -82,7 +82,8 @@ private:
         const LoadedDocument& loaded) const;
     EditorErrorCode validateCandidate(
         const PersistentRope& candidate,
-        bool deletionOnly) const;
+        const EditCommand& command,
+        EditDirection direction) const;
     void advanceContentState();
 
 private:
