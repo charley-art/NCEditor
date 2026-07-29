@@ -53,7 +53,7 @@ private slots:
     void rendererPaintConsumesPreparedRenderFrame();
     void renderFrameComposerOwnsSemanticConversion();
     void sessionUsesSnapshotRenderPipeline();
-    void editorViewPublishesFrameBeforeRenderThreadPaint();
+    void editorViewPublishesRasterImageBeforeRenderThreadPaint();
     void persistentRopeRemainsAQtSignalFreeStoragePrimitive();
     void persistentRopeDoesNotCacheViewGeometry();
     void parserReturnsDetachedDecorations();
@@ -354,7 +354,7 @@ void ArchitectureTests::sessionUsesSnapshotRenderPipeline()
     QVERIFY(!header.readAll().contains("buildRenderContext"));
 }
 
-void ArchitectureTests::editorViewPublishesFrameBeforeRenderThreadPaint()
+void ArchitectureTests::editorViewPublishesRasterImageBeforeRenderThreadPaint()
 {
     const QString sourcePath =
         QFINDTESTDATA("../src/qmlitems/EditorViewItem.cpp");
@@ -371,14 +371,20 @@ void ArchitectureTests::editorViewPublishesFrameBeforeRenderThreadPaint()
     QVERIFY(paintEnd > paintStart);
     const QByteArray paintBody =
         contents.mid(paintStart, paintEnd - paintStart);
-    QVERIFY(paintBody.contains("m_publishedFrame"));
-    QVERIFY(paintBody.contains("renderer.paint"));
+    QVERIFY(paintBody.contains("m_publishedImage"));
+    QVERIFY(paintBody.contains("drawImage"));
+    QVERIFY(!paintBody.contains("renderer.paint"));
+    QVERIFY(!paintBody.contains("RenderFrame"));
+    QVERIFY(!paintBody.contains("QFont"));
+    QVERIFY(!paintBody.contains("QFontMetrics"));
     QVERIFY(!paintBody.contains("m_session"));
     QVERIFY(!paintBody.contains("boundingRect"));
     QVERIFY(!paintBody.contains("window()"));
 
     QVERIFY(contents.contains("QQuickPaintedItem::Image"));
     QVERIFY(contents.contains("m_session->buildRenderFrame"));
+    QVERIFY(contents.contains("QPainter imagePainter"));
+    QVERIFY(contents.contains("renderer.paint(imagePainter, frame)"));
 }
 
 void ArchitectureTests::persistentRopeRemainsAQtSignalFreeStoragePrimitive()

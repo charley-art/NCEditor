@@ -8,6 +8,7 @@
 
 #include <QFont>
 #include <QGuiApplication>
+#include <QImage>
 #include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
@@ -19,6 +20,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 EditorViewItem::EditorViewItem(QQuickItem* parent)
@@ -95,19 +97,28 @@ void EditorViewItem::setSession(QObject* sessionObject)
 
 void EditorViewItem::paint(QPainter* painter)
 {
-    std::shared_ptr<const RenderFrame> frame;
+    std::shared_ptr<const QImage> image;
     {
-        QMutexLocker locker(&m_frameMutex);
-        frame = m_publishedFrame;
+        QMutexLocker locker(&m_imageMutex);
+        image = m_publishedImage;
     }
-    if (!frame) {
+    if (!image || image->isNull()) {
         painter->fillRect(
-            painter->viewport(), QColor(250, 251, 252));
+            painter->viewport(), QColor(15, 22, 35));
         return;
     }
 
-    Renderer renderer;
-    renderer.paint(*painter, *frame);
+    const qreal imageDpr =
+        image->devicePixelRatio() > 0.0
+        ? image->devicePixelRatio()
+        : 1.0;
+    const QSizeF logicalSize(
+        image->width() / imageDpr,
+        image->height() / imageDpr);
+    painter->drawImage(
+        QRectF(QPointF(0.0, 0.0), logicalSize),
+        *image,
+        QRectF(image->rect()));
 }
 
 void EditorViewItem::scheduleFrameRefresh()
@@ -139,7 +150,7 @@ void EditorViewItem::refreshFrame()
     }
     m_frameRefreshPending = false;
     if (!m_session) {
-        publishFrame(std::shared_ptr<const RenderFrame>());
+        publishImage(std::shared_ptr<const QImage>());
         update();
         return;
     }
@@ -148,18 +159,59 @@ void EditorViewItem::refreshFrame()
         QPointF(0.0, 0.0), boundingRect().size());
     const qreal devicePixelRatio =
         window() ? window()->devicePixelRatio() : 1.0;
-    const std::shared_ptr<const RenderFrame> frame(
-        new RenderFrame(m_session->buildRenderFrame(
-            exposedRect, devicePixelRatio)));
-    publishFrame(frame);
+    const qreal safeDevicePixelRatio =
+        std::isfinite(devicePixelRatio)
+            && devicePixelRatio > 0.0
+        ? devicePixelRatio
+        : 1.0;
+    const qreal pixelWidth =
+        exposedRect.width() * safeDevicePixelRatio;
+    const qreal pixelHeight =
+        exposedRect.height() * safeDevicePixelRatio;
+    if (!std::isfinite(pixelWidth)
+        || !std::isfinite(pixelHeight)
+        || pixelWidth <= 0.0
+        || pixelHeight <= 0.0
+        || pixelWidth > std::numeric_limits<int>::max()
+        || pixelHeight > std::numeric_limits<int>::max()) {
+        publishImage(std::shared_ptr<const QImage>());
+        update();
+        return;
+    }
+
+    const QSize pixelSize(
+        std::max(1, static_cast<int>(std::ceil(pixelWidth))),
+        std::max(1, static_cast<int>(std::ceil(pixelHeight))));
+    std::shared_ptr<QImage> image(
+        new QImage(
+            pixelSize,
+            QImage::Format_ARGB32_Premultiplied));
+    if (image->isNull()) {
+        publishImage(std::shared_ptr<const QImage>());
+        update();
+        return;
+    }
+    image->setDevicePixelRatio(safeDevicePixelRatio);
+    image->fill(QColor(15, 22, 35));
+
+    const RenderFrame frame =
+        m_session->buildRenderFrame(
+            exposedRect,
+            safeDevicePixelRatio);
+    QPainter imagePainter(image.get());
+    Renderer renderer;
+    renderer.paint(imagePainter, frame);
+    imagePainter.end();
+
+    publishImage(image);
     update();
 }
 
-void EditorViewItem::publishFrame(
-    const std::shared_ptr<const RenderFrame>& frame)
+void EditorViewItem::publishImage(
+    const std::shared_ptr<const QImage>& image)
 {
-    QMutexLocker locker(&m_frameMutex);
-    m_publishedFrame = frame;
+    QMutexLocker locker(&m_imageMutex);
+    m_publishedImage = image;
 }
 
 void EditorViewItem::keyPressEvent(QKeyEvent* event)

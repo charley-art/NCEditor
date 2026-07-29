@@ -9,11 +9,11 @@
 #include <memory>
 
 class EditorSession;
+class QImage;
 class QInputMethodEvent;
 class QKeyEvent;
 class QMouseEvent;
 class QWheelEvent;
-struct RenderFrame;
 
 class EditorViewItem : public QQuickPaintedItem {
     Q_OBJECT
@@ -45,7 +45,7 @@ protected:
 private:
     void scheduleFrameRefresh();
     void refreshFrame();
-    void publishFrame(const std::shared_ptr<const RenderFrame>& frame);
+    void publishImage(const std::shared_ptr<const QImage>& image);
     void updateAutoScrollState(const QPointF& point, Qt::MouseButtons buttons);
     bool isNearAutoScrollEdge(const QPointF& point) const;
 
@@ -55,8 +55,8 @@ private:
     QTimer m_autoScrollTimer;
     QPointF m_pressPoint;
     QPointF m_lastDragPoint;
-    QMutex m_frameMutex;
-    std::shared_ptr<const RenderFrame> m_publishedFrame;
+    QMutex m_imageMutex;
+    std::shared_ptr<const QImage> m_publishedImage;
     bool m_dragSelecting = false;
     bool m_frameRefreshPending = false;
 };

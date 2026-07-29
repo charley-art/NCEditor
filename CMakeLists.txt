@@ -103,3 +103,21 @@ add_test(NAME editor_core_tests COMMAND editor_core_tests)
 set_tests_properties(editor_core_tests PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+add_executable(editor_render_benchmark
+    ${CORE_SOURCES}
+    ${CORE_HEADERS}
+    tests/render_pipeline_benchmark.cpp
+    qml.qrc
+)
+
+target_include_directories(editor_render_benchmark PRIVATE src)
+
+target_link_libraries(editor_render_benchmark PRIVATE
+    Qt5::Core
+    Qt5::Gui
+    Qt5::Qml
+    Qt5::Quick
+    Qt5::QuickControls2
+    Qt5::Concurrent
+)
