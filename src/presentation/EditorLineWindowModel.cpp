@@ -3,24 +3,33 @@
 #include "cursor/EditorCursor.h"
 #include "decorations/TextDecoration.h"
 #include "decorations/TextDecorationStore.h"
-#include "document/DocumentModel.h"
-#include "layout/EditorViewLayout.h"
+#include "document/TextDocumentReader.h"
+
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
 
 EditorLineWindowModel::EditorLineWindowModel(
-    const DocumentModel& document,
+    const TextDocumentReader& document,
     const EditorCursor& cursor,
-    const EditorViewLayout& layout,
     const TextDecorationStore& decorations,
     QObject* parent)
     : QAbstractListModel(parent)
     , m_document(document)
     , m_cursor(cursor)
-    , m_layout(layout)
     , m_decorations(decorations)
 {
+    connect(
+        &m_cursor,
+        &EditorCursor::changed,
+        this,
+        [this]() {
+            ensureCursorLineVisible();
+            emit activeLineChanged();
+            emit viewportChanged();
+            scheduleRefresh();
+        });
     refresh();
 }
 
@@ -101,18 +110,171 @@ qreal EditorLineWindowModel::contentY() const
 
 qreal EditorLineWindowModel::lineHeight() const
 {
-    return m_layout.lineHeight();
+    return m_lineHeight;
+}
+
+qreal EditorLineWindowModel::verticalScrollPosition() const
+{
+    const qreal maximum = maximumScrollY();
+    return maximum <= 0.0
+        ? 0.0
+        : clampUnit(m_scrollY / maximum);
+}
+
+void EditorLineWindowModel::setVerticalScrollPosition(
+    qreal position)
+{
+    if (setScrollY(clampUnit(position) * maximumScrollY())) {
+        refresh();
+    }
+}
+
+qreal EditorLineWindowModel::verticalScrollSize() const
+{
+    const qreal contentHeight = std::max<qreal>(
+        1.0,
+        static_cast<qreal>(
+            std::max(1, m_document.lineCount()))
+            * m_lineHeight);
+    return clampUnit(m_viewportHeight / contentHeight);
+}
+
+QString EditorLineWindowModel::scrollSummary() const
+{
+    const int lines = std::max(0, m_document.lineCount());
+    if (lines <= 0) {
+        return QStringLiteral("0/0 (0%)");
+    }
+    const int percent = static_cast<int>(
+        std::round(verticalScrollPosition() * 100.0));
+    return QStringLiteral("%1/%2 (%3%)")
+        .arg(currentLine() + 1)
+        .arg(lines)
+        .arg(percent);
+}
+
+int EditorLineWindowModel::currentLine() const
+{
+    return m_cursor.line();
+}
+
+int EditorLineWindowModel::currentColumn() const
+{
+    return m_cursor.column();
+}
+
+QString EditorLineWindowModel::activeLineText() const
+{
+    const int line = currentLine();
+    const int start = m_document.lineStartOffset(line);
+    const int end = m_document.lineEndOffset(line);
+    return m_document.text(start, end - start);
+}
+
+int EditorLineWindowModel::activeLineStartOffset() const
+{
+    return m_document.lineStartOffset(currentLine());
+}
+
+int EditorLineWindowModel::activeLineSelectionStart() const
+{
+    const int lineStart = activeLineStartOffset();
+    const int lineEnd =
+        m_document.lineEndOffset(currentLine());
+    return std::max(
+        0,
+        std::min(lineEnd, m_cursor.selectionStart())
+            - lineStart);
+}
+
+int EditorLineWindowModel::activeLineSelectionEnd() const
+{
+    const int lineStart = activeLineStartOffset();
+    const int lineEnd =
+        m_document.lineEndOffset(currentLine());
+    return std::max(
+        0,
+        std::min(lineEnd, m_cursor.selectionEnd())
+            - lineStart);
+}
+
+int EditorLineWindowModel::firstVisibleLine() const
+{
+    return m_firstVisibleLine;
+}
+
+int EditorLineWindowModel::lastVisibleLine() const
+{
+    return m_lastVisibleLine;
+}
+
+int EditorLineWindowModel::pageLineCount() const
+{
+    return std::max(
+        1,
+        static_cast<int>(
+            std::floor(
+                m_viewportHeight
+                / std::max<qreal>(1.0, m_lineHeight))));
+}
+
+void EditorLineWindowModel::setViewportMetrics(
+    qreal viewportHeight,
+    qreal lineHeightValue)
+{
+    viewportHeight = std::max<qreal>(
+        0.0, viewportHeight);
+    lineHeightValue = std::max<qreal>(
+        1.0, lineHeightValue);
+    if (qFuzzyCompare(m_viewportHeight + 1.0,
+                      viewportHeight + 1.0)
+        && qFuzzyCompare(m_lineHeight + 1.0,
+                         lineHeightValue + 1.0)) {
+        return;
+    }
+    m_viewportHeight = viewportHeight;
+    m_lineHeight = lineHeightValue;
+    setScrollY(m_scrollY);
+    ensureCursorLineVisible();
+    refresh();
+}
+
+void EditorLineWindowModel::scrollByPixels(qreal deltaY)
+{
+    if (setScrollY(m_scrollY + deltaY)) {
+        refresh();
+    }
+}
+
+void EditorLineWindowModel::resetViewport()
+{
+    m_scrollY = 0.0;
+    refresh();
+}
+
+void EditorLineWindowModel::notifyDocumentChanged()
+{
+    setScrollY(m_scrollY);
+    ensureCursorLineVisible();
+    emit activeLineChanged();
+    emit viewportChanged();
+    scheduleRefresh();
+}
+
+void EditorLineWindowModel::invalidateDecorations()
+{
+    scheduleRefresh();
 }
 
 void EditorLineWindowModel::refresh()
 {
     const int totalLines = std::max(1, m_document.lineCount());
-    const qreal safeLineHeight =
-        std::max<qreal>(1.0, m_layout.lineHeight());
+    const qreal safeLineHeight = std::max<qreal>(
+        1.0, m_lineHeight);
     const int visibleLines = std::max(
         1,
         static_cast<int>(std::ceil(
-            m_layout.viewportSize().height()
+            m_viewportHeight
             / safeLineHeight)) + 1);
     const int desiredRows = std::min(
         totalLines,
@@ -120,7 +282,13 @@ void EditorLineWindowModel::refresh()
     const int firstVisible = std::max(
         0,
         std::min(totalLines - 1,
-                 m_layout.firstVisibleLine()));
+                 static_cast<int>(
+                     std::floor(
+                         m_scrollY
+                         / safeLineHeight))));
+    const int lastVisible = std::min(
+        totalLines - 1,
+        firstVisible + visibleLines);
     const int maximumStart =
         std::max(0, totalLines - desiredRows);
     const int windowStart = std::max(
@@ -130,7 +298,7 @@ void EditorLineWindowModel::refresh()
                      - visibleLines / 2));
     const qreal nextContentY = std::max<qreal>(
         0.0,
-        m_layout.scrollY()
+        m_scrollY
             - windowStart * safeLineHeight);
     const int cursorLine = m_cursor.line();
     const int selectionStart =
@@ -172,9 +340,21 @@ void EditorLineWindowModel::refresh()
     m_windowStartLine = windowStart;
     m_visibleLineCount = visibleLines;
     m_totalLineCount = totalLines;
+    const bool visibleRangeChanged =
+        m_firstVisibleLine != firstVisible
+        || m_lastVisibleLine != lastVisible;
+    m_firstVisibleLine = firstVisible;
+    m_lastVisibleLine = lastVisible;
     m_contentY = nextContentY;
     if (windowChangedValue || countChanged) {
         emit windowChanged();
+    }
+    emit viewportChanged();
+    if (visibleRangeChanged || countChanged) {
+        emit visibleLineRangeChanged(
+            m_firstVisibleLine,
+            m_lastVisibleLine,
+            m_document.revision());
     }
 }
 
@@ -271,4 +451,70 @@ QVariantList EditorLineWindowModel::buildSearchRanges(
         ranges.append(range);
     }
     return ranges;
+}
+
+void EditorLineWindowModel::scheduleRefresh()
+{
+    if (m_refreshPending) {
+        return;
+    }
+    m_refreshPending = true;
+    QTimer::singleShot(
+        0,
+        this,
+        [this]() {
+            m_refreshPending = false;
+            refresh();
+        });
+}
+
+bool EditorLineWindowModel::ensureCursorLineVisible()
+{
+    const int line = std::max(
+        0,
+        std::min(
+            std::max(1, m_document.lineCount()) - 1,
+            m_cursor.line()));
+    const qreal lineTop =
+        static_cast<qreal>(line) * m_lineHeight;
+    const qreal lineBottom = lineTop + m_lineHeight;
+    qreal nextScrollY = m_scrollY;
+    if (lineTop < m_scrollY) {
+        nextScrollY = lineTop;
+    } else if (lineBottom
+               > m_scrollY + m_viewportHeight) {
+        nextScrollY =
+            lineBottom - m_viewportHeight;
+    }
+    return setScrollY(nextScrollY);
+}
+
+bool EditorLineWindowModel::setScrollY(qreal scrollY)
+{
+    const qreal next = std::max<qreal>(
+        0.0,
+        std::min(maximumScrollY(), scrollY));
+    if (qFuzzyCompare(m_scrollY + 1.0, next + 1.0)) {
+        return false;
+    }
+    m_scrollY = next;
+    emit viewportChanged();
+    return true;
+}
+
+qreal EditorLineWindowModel::maximumScrollY() const
+{
+    return std::max<qreal>(
+        0.0,
+        static_cast<qreal>(
+            std::max(1, m_document.lineCount()))
+            * m_lineHeight
+            - m_viewportHeight);
+}
+
+qreal EditorLineWindowModel::clampUnit(qreal value)
+{
+    return std::max<qreal>(
+        0.0,
+        std::min<qreal>(1.0, value));
 }

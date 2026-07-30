@@ -154,7 +154,9 @@ int main(int argc, char* argv[])
             static_cast<qreal>(
                 (frameIndex * 7919) % 100000)
             / 99999.0;
-        session.setVerticalScrollPosition(position);
+        session.lineModel()->setProperty(
+            "verticalScrollPosition",
+            position);
         flushUpdates();
 
         if (model->rowCount() <= 0) {

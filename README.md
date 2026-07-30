@@ -3,8 +3,8 @@
 使用 Qt 5.15.1、QML 和 C++14 实现的大文件 NC 文本编辑器。
 
 当前架构以
-[editor_architecture_call_relationships_v20.md](editor_architecture_call_relationships_v20.md)
-为基准，V19 及更早版本作为历史设计记录保留。
+[editor_architecture_call_relationships_v21.md](editor_architecture_call_relationships_v21.md)
+为基准，V20 及更早版本作为历史设计记录保留。
 
 ## 架构
 
@@ -12,13 +12,13 @@
 - `WorkspaceTaskManager` 统一执行加载、保存和搜索，当前最多运行一个耗时任务。
 - QML `EditorLineView` 与 `EditorSession` 一一对应，使用原生 `ListView`
   显示两屏左右的行窗口，并由唯一活动 `TextEdit` 接收输入法和键盘输入。
-- `EditorSession` 协调 Cursor、视口、行窗口和编辑，不直接修改 Rope。
+- `EditorSession` 统一接收编辑命令并协调 Cursor、文档和行窗口，不计算像素几何。
 - `CurrentFindSession` 绑定抽象 `FindTarget`，独立管理当前查询、匹配窗口、导航和搜索任务。
 - `DocumentModel` 是文档聚合根，持有 `PersistentRope` 和 `UndoManager`。
 - `EditCommand` 只描述文本变化，真正修改由 `DocumentModel` 完成。
 - `DocumentIO` 和 `SearchEngine` 是同步、无状态的工作算法。
-- `EditorViewLayout` 只负责视口、滚动比例和 Cursor 可见性，不生成绘制帧。
-- `EditorLineWindowModel` 只投影当前视口附近的行、选区和搜索装饰。
+- `EditorLineWindowModel` 管理纵向虚拟窗口，并投影视口附近的行、选区和搜索装饰。
+- QML `TextEdit` 是字符宽度、光标矩形和水平滚动范围的唯一几何来源。
 - `EditorErrorCode` 表示业务错误，`EditorErrorUtil` 统一提供界面提示。
 
 ## 固定限制

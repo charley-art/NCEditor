@@ -50,7 +50,9 @@ Rectangle {
         }
 
         Label {
-            text: editorWorkspace.activeSession ? editorWorkspace.activeSession.scrollSummary : ""
+            text: editorWorkspace.activeSession
+                  ? editorWorkspace.activeSession.lineModel.scrollSummary
+                  : ""
             color: "#d9e2ef"
         }
 

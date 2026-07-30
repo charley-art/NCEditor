@@ -9,9 +9,25 @@ FocusScope {
     property bool dragSelecting: false
     property real lastPointerX: 0
     property real lastPointerY: 0
+    property real horizontalOffset: 0
+    property real horizontalContentWidth: 0
+    property bool horizontalExtentPending: false
     readonly property real gutterWidth: 96
-    readonly property real editorLineHeight:
-        session ? session.lineHeight : 30
+    readonly property real editorLineHeight: 30
+    readonly property real textViewportWidth:
+        Math.max(0, width - gutterWidth)
+    readonly property real maximumHorizontalOffset:
+        Math.max(0, horizontalContentWidth
+                 - textViewportWidth)
+    readonly property real horizontalScrollPosition:
+        maximumHorizontalOffset > 0
+        ? horizontalOffset / maximumHorizontalOffset
+        : 0
+    readonly property real horizontalScrollSize:
+        horizontalContentWidth > 0
+        ? Math.min(1, textViewportWidth
+                   / horizontalContentWidth)
+        : 1
 
     signal activated()
     signal longPressed(real x, real y)
@@ -19,8 +35,88 @@ FocusScope {
     clip: true
 
     function updateViewport() {
-        if (session)
-            session.setViewportGeometry(width, height)
+        if (session && session.lineModel) {
+            session.lineModel.setViewportMetrics(
+                        height, editorLineHeight)
+        }
+        scheduleHorizontalExtentUpdate()
+    }
+
+    function setHorizontalScrollPosition(position) {
+        if (!session || !session.enabled)
+            return
+        horizontalOffset = Math.max(
+                    0,
+                    Math.min(
+                        maximumHorizontalOffset,
+                        position
+                        * maximumHorizontalOffset))
+    }
+
+    function scrollHorizontally(delta) {
+        if (!session || !session.enabled)
+            return
+        horizontalOffset = Math.max(
+                    0,
+                    Math.min(
+                        maximumHorizontalOffset,
+                        horizontalOffset + delta))
+    }
+
+    function scheduleHorizontalExtentUpdate() {
+        if (horizontalExtentPending)
+            return
+        horizontalExtentPending = true
+        Qt.callLater(updateHorizontalExtent)
+    }
+
+    function updateHorizontalExtent() {
+        horizontalExtentPending = false
+        var nextWidth = textViewportWidth
+        var items = lineList.contentItem.children
+        for (var index = 0; index < items.length; ++index) {
+            var item = items[index]
+            if (typeof item.textContentWidth !== "undefined") {
+                nextWidth = Math.max(
+                            nextWidth,
+                            item.textContentWidth)
+            }
+        }
+        if (activeEditor.visible) {
+            nextWidth = Math.max(
+                        nextWidth,
+                        activeEditor.contentWidth + 24)
+        }
+        horizontalContentWidth = nextWidth
+        horizontalOffset = Math.max(
+                    0,
+                    Math.min(
+                        horizontalOffset,
+                        maximumHorizontalOffset))
+    }
+
+    function ensureActiveCursorVisible() {
+        if (!activeEditor.visible)
+            return
+        var cursorLeft =
+                activeEditor.cursorRectangle.x
+        var cursorRight = cursorLeft
+                + Math.max(1,
+                           activeEditor.cursorRectangle.width)
+        var nextOffset = horizontalOffset
+        if (cursorLeft < horizontalOffset) {
+            nextOffset = cursorLeft
+        } else if (cursorRight
+                   > horizontalOffset
+                     + textViewportWidth) {
+            nextOffset = cursorRight
+                    - textViewportWidth + 24
+        }
+        horizontalOffset = Math.max(
+                    0,
+                    Math.min(
+                        maximumHorizontalOffset,
+                        nextOffset))
     }
 
     function delegateAtPoint(x, y) {
@@ -56,7 +152,7 @@ FocusScope {
         if (!session)
             return
         activeEditor.syncing = true
-        var nextText = session.activeLineText
+        var nextText = session.lineModel.activeLineText
         if (activeEditor.text !== nextText)
             activeEditor.text = nextText
         activeEditor.acceptedText = nextText
@@ -64,8 +160,10 @@ FocusScope {
         activeEditor.cursorPosition = Math.max(
                     0,
                     Math.min(nextText.length,
-                             session.cursorColumn))
+                             session.lineModel.currentColumn))
         activeEditor.syncing = false
+        scheduleHorizontalExtentUpdate()
+        Qt.callLater(ensureActiveCursorVisible)
     }
 
     function isBlockedShiftCommand(key) {
@@ -81,9 +179,14 @@ FocusScope {
                 || key === Qt.Key_Delete
     }
 
-    onWidthChanged: updateViewport()
+    onWidthChanged: {
+        updateViewport()
+        scheduleHorizontalExtentUpdate()
+    }
     onHeightChanged: updateViewport()
     onSessionChanged: {
+        horizontalOffset = 0
+        horizontalContentWidth = textViewportWidth
         updateViewport()
         Qt.callLater(syncActiveEditor)
     }
@@ -118,9 +221,18 @@ FocusScope {
                 model.selectionEnd
             property var projectedSearchRanges:
                 model.searchRanges
+            property real textContentWidth:
+                displayText.contentWidth + 24
 
             width: lineList.width
             height: root.editorLineHeight
+
+            onTextContentWidthChanged:
+                root.scheduleHorizontalExtentUpdate()
+            Component.onCompleted:
+                root.scheduleHorizontalExtentUpdate()
+            Component.onDestruction:
+                root.scheduleHorizontalExtentUpdate()
 
             function textXAt(column) {
                 var boundedColumn = Math.max(
@@ -135,9 +247,7 @@ FocusScope {
                     return 0
                 var localX = viewX
                         - root.gutterWidth
-                        + (root.session
-                           ? root.session.horizontalScrollPixels
-                           : 0)
+                        + root.horizontalOffset
                 if (localX >= displayText.contentWidth)
                     return plainText.length
                 return Math.max(
@@ -237,15 +347,11 @@ FocusScope {
                     id: displayText
                     objectName: "displayTextLine"
 
-                    x: -(root.session
-                         ? root.session.horizontalScrollPixels
-                         : 0)
+                    x: -root.horizontalOffset
                     width: Math.max(
                                contentWidth + 24,
                                textViewport.width
-                                   + (root.session
-                                      ? root.session.horizontalScrollPixels
-                                      : 0))
+                                   + root.horizontalOffset)
                     height: parent.height
                     text: lineDelegate.plainText
                     textFormat: TextEdit.PlainText
@@ -276,17 +382,15 @@ FocusScope {
                  && root.editorActive
                  && root.session.enabled
                  && !root.session.multiSelectMode
-                 && root.session.cursorLine
+                 && root.session.lineModel.currentLine
                     >= root.session.lineModel.windowStartLine
-                 && root.session.cursorLine
+                 && root.session.lineModel.currentLine
                     < root.session.lineModel.windowStartLine
                        + lineList.count
         x: root.gutterWidth
-           - (root.session
-              ? root.session.horizontalScrollPixels
-              : 0)
+           - root.horizontalOffset
         y: root.session
-           ? (root.session.cursorLine
+           ? (root.session.lineModel.currentLine
               - root.session.lineModel.windowStartLine)
              * root.editorLineHeight
              - root.session.lineModel.contentY
@@ -294,9 +398,7 @@ FocusScope {
         width: Math.max(
                    contentWidth + 24,
                    root.width - root.gutterWidth
-                       + (root.session
-                          ? root.session.horizontalScrollPixels
-                          : 0))
+                       + root.horizontalOffset)
         height: root.editorLineHeight
         textFormat: TextEdit.PlainText
         color: "#FFFFFF"
@@ -311,6 +413,9 @@ FocusScope {
         selectByMouse: false
         persistentSelection: true
         focus: visible && root.editorActive
+
+        onContentWidthChanged:
+            root.scheduleHorizontalExtentUpdate()
 
         onTextChanged: {
             if (syncing || !root.session)
@@ -333,7 +438,7 @@ FocusScope {
                     && root.session
                     && text === acceptedText) {
                 root.session.setCursorAtLineColumn(
-                            root.session.cursorLine,
+                            root.session.lineModel.currentLine,
                             cursorPosition,
                             false)
             }
@@ -451,13 +556,14 @@ FocusScope {
         onPressAndHold: root.longPressed(mouse.x, mouse.y)
 
         onWheel: {
-            if (!root.session)
+            if (!root.session || !root.session.enabled)
                 return
-            root.session.scrollByPixels(
+            root.scrollHorizontally(
                         -wheel.angleDelta.x / 120
-                            * root.editorLineHeight * 3,
+                        * root.editorLineHeight * 3)
+            root.session.lineModel.scrollByPixels(
                         -wheel.angleDelta.y / 120
-                            * root.editorLineHeight * 3)
+                        * root.editorLineHeight * 3)
             wheel.accepted = true
         }
     }
@@ -470,11 +576,10 @@ FocusScope {
                      || root.lastPointerY > root.height - 28)
 
         onTriggered: {
-            if (!root.session)
+            if (!root.session || !root.session.enabled)
                 return
             var direction = root.lastPointerY < 28 ? -1 : 1
-            root.session.scrollByPixels(
-                        0,
+            root.session.lineModel.scrollByPixels(
                         direction * root.editorLineHeight)
             root.setCursorAtPoint(
                         root.lastPointerX,
@@ -484,12 +589,23 @@ FocusScope {
     }
 
     Connections {
-        target: root.session ? root.session : null
+        target: root.session
+                ? root.session.lineModel
+                : null
         ignoreUnknownSignals: true
 
         function onActiveLineChanged() {
             Qt.callLater(root.syncActiveEditor)
         }
+
+        function onWindowChanged() {
+            root.scheduleHorizontalExtentUpdate()
+        }
+    }
+
+    Connections {
+        target: root.session ? root.session : null
+        ignoreUnknownSignals: true
 
         function onInteractionEnabledChanged() {
             if (root.session && root.session.enabled

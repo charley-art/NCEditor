@@ -17,7 +17,6 @@ SOURCES += \
     $$EDITOR_CORE_ROOT/src/clipboard/EditorClipboard.cpp \
     $$EDITOR_CORE_ROOT/src/commands/EditCommand.cpp \
     $$EDITOR_CORE_ROOT/src/commands/UndoManager.cpp \
-    $$EDITOR_CORE_ROOT/src/layout/EditorViewLayout.cpp \
     $$EDITOR_CORE_ROOT/src/presentation/EditorLineWindowModel.cpp \
     $$EDITOR_CORE_ROOT/src/decorations/TextDecorationStore.cpp \
     $$EDITOR_CORE_ROOT/src/parsing/ParserService.cpp \
@@ -40,7 +39,6 @@ HEADERS += \
     $$EDITOR_CORE_ROOT/src/clipboard/EditorClipboard.h \
     $$EDITOR_CORE_ROOT/src/commands/EditCommand.h \
     $$EDITOR_CORE_ROOT/src/commands/UndoManager.h \
-    $$EDITOR_CORE_ROOT/src/layout/EditorViewLayout.h \
     $$EDITOR_CORE_ROOT/src/presentation/EditorLineWindowModel.h \
     $$EDITOR_CORE_ROOT/src/decorations/TextDecoration.h \
     $$EDITOR_CORE_ROOT/src/decorations/TextDecorationStore.h \

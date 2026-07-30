@@ -161,14 +161,22 @@ Rectangle {
         anchors.bottomMargin: horizontalScrollBar.visible ? horizontalScrollBar.height : 0
         anchors.right: parent.right
         width: 10
-        visible: !!root.sessionObject && root.sessionObject.verticalScrollSize < 0.999
+        visible: !!root.sessionObject
+                 && root.sessionObject.lineModel.verticalScrollSize < 0.999
         policy: ScrollBar.AlwaysOn
         active: true
-        size: root.sessionObject ? Math.max(0.04, root.sessionObject.verticalScrollSize) : 1
-        normalizedPosition: root.sessionObject ? root.sessionObject.verticalScrollPosition : 0
+        size: root.sessionObject
+              ? Math.max(
+                    0.04,
+                    root.sessionObject.lineModel.verticalScrollSize)
+              : 1
+        normalizedPosition: root.sessionObject
+                            ? root.sessionObject.lineModel.verticalScrollPosition
+                            : 0
         onNormalizedPositionEdited: {
-            if (root.sessionObject) {
-                root.sessionObject.verticalScrollPosition = value
+            if (root.sessionObject
+                    && root.sessionObject.enabled) {
+                root.sessionObject.lineModel.verticalScrollPosition = value
             }
         }
     }
@@ -182,14 +190,20 @@ Rectangle {
         anchors.rightMargin: verticalScrollBar.visible ? verticalScrollBar.width : 0
         anchors.bottom: parent.bottom
         height: 10
-        visible: !!root.sessionObject && root.sessionObject.horizontalScrollSize < 0.999
+        visible: !!root.sessionObject
+                 && editorView.horizontalScrollSize < 0.999
         policy: ScrollBar.AlwaysOn
         active: true
-        size: root.sessionObject ? Math.max(0.04, root.sessionObject.horizontalScrollSize) : 1
-        normalizedPosition: root.sessionObject ? root.sessionObject.horizontalScrollPosition : 0
+        size: root.sessionObject
+              ? Math.max(0.04, editorView.horizontalScrollSize)
+              : 1
+        normalizedPosition: root.sessionObject
+                            ? editorView.horizontalScrollPosition
+                            : 0
         onNormalizedPositionEdited: {
-            if (root.sessionObject) {
-                root.sessionObject.horizontalScrollPosition = value
+            if (root.sessionObject
+                    && root.sessionObject.enabled) {
+                editorView.setHorizontalScrollPosition(value)
             }
         }
     }

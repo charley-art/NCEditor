@@ -52,6 +52,7 @@ private slots:
     void lineWindowModelHasBoundedPresentationResponsibility();
     void qmlViewUsesNativeWindowedComponents();
     void sessionHasNoCustomRenderPipeline();
+    void runtimeBuildExcludesLegacyViewLayout();
     void runtimeBuildExcludesPaintedEditor();
     void mainDoesNotRegisterPaintedEditor();
     void persistentRopeRemainsAQtSignalFreeStoragePrimitive();
@@ -286,13 +287,17 @@ void ArchitectureTests::lineWindowModelHasBoundedPresentationResponsibility()
     const QList<QByteArray> forbidden = {
         "QQuickItem", "QQuickPaintedItem", "QPainter",
         "QTextDocument", "WorkspaceTaskManager",
-        "CurrentFindSession", "EditorWorkspace"
+        "CurrentFindSession", "EditorWorkspace",
+        "EditorViewLayout", "QFont", "QTextLayout"
     };
     for (const QByteArray& name : forbidden) {
         QVERIFY2(!contents.contains(name), name.constData());
     }
     QVERIFY(contents.contains("QAbstractListModel"));
     QVERIFY(contents.contains("QVector<LineData> m_lines"));
+    QVERIFY(contents.contains(
+        "const TextDocumentReader& m_document"));
+    QVERIFY(contents.contains("qreal m_scrollY"));
 }
 
 void ArchitectureTests::qmlViewUsesNativeWindowedComponents()
@@ -310,6 +315,12 @@ void ArchitectureTests::qmlViewUsesNativeWindowedComponents()
     QVERIFY(contents.contains("objectName: \"activeEditor\""));
     QVERIFY(contents.contains("cacheBuffer: height"));
     QVERIFY(contents.contains("positionToRectangle"));
+    QVERIFY(contents.contains("cursorRectangle"));
+    QVERIFY(contents.contains("contentWidth"));
+    QVERIFY(contents.contains(
+        "session.lineModel.setViewportMetrics"));
+    QVERIFY(contents.contains(
+        "session.lineModel.scrollByPixels"));
     QVERIFY(contents.contains("TextEdit.PlainText"));
     QVERIFY(!contents.contains("EditorViewItem"));
     QVERIFY(!contents.contains("Canvas"));
@@ -332,6 +343,27 @@ void ArchitectureTests::sessionHasNoCustomRenderPipeline()
     QVERIFY(!contents.contains("Renderer"));
     QVERIFY(!contents.contains("buildRenderFrame"));
     QVERIFY(!contents.contains("setPreeditText"));
+    QVERIFY(!contents.contains("EditorViewLayout"));
+    QVERIFY(!contents.contains("frameInvalidated"));
+    QVERIFY(!contents.contains("horizontalScrollPixels"));
+    QVERIFY(!contents.contains("setViewportGeometry"));
+}
+
+void ArchitectureTests::runtimeBuildExcludesLegacyViewLayout()
+{
+    const QStringList buildFiles = {
+        QFINDTESTDATA("../CMakeLists.txt"),
+        QFINDTESTDATA("../editor_core.pri")
+    };
+    for (const QString& path : buildFiles) {
+        QVERIFY(!path.isEmpty());
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray contents = file.readAll();
+        QVERIFY2(
+            !contents.contains("EditorViewLayout"),
+            qPrintable(path));
+    }
 }
 
 void ArchitectureTests::runtimeBuildExcludesPaintedEditor()

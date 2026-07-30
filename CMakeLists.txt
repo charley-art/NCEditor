@@ -23,7 +23,6 @@ set(CORE_SOURCES
     src/clipboard/EditorClipboard.cpp
     src/commands/EditCommand.cpp
     src/commands/UndoManager.cpp
-    src/layout/EditorViewLayout.cpp
     src/presentation/EditorLineWindowModel.cpp
     src/decorations/TextDecorationStore.cpp
     src/parsing/ParserService.cpp
@@ -47,7 +46,6 @@ set(CORE_HEADERS
     src/clipboard/EditorClipboard.h
     src/commands/EditCommand.h
     src/commands/UndoManager.h
-    src/layout/EditorViewLayout.h
     src/presentation/EditorLineWindowModel.h
     src/decorations/TextDecoration.h
     src/decorations/TextDecorationStore.h
