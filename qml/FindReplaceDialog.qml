@@ -122,6 +122,7 @@ Popup {
             Label { text: "查找内容"; color: "#edf3fb" }
             TextField {
                 id: queryField
+                objectName: "findQueryField"
                 Layout.columnSpan: 2
                 Layout.fillWidth: true
                 color: "#edf3fb"

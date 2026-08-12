@@ -237,8 +237,9 @@ FocusScope {
         Qt.callLater(syncActiveEditor)
     }
     onEditorActiveChanged: {
-        if (editorActive && activeEditor.visible)
-            activeEditor.forceActiveFocus()
+        if (editorActive && activeEditor.visible) {
+            Qt.callLater(activeEditor.forceActiveFocus)
+        }
     }
 
     ListView {
@@ -478,7 +479,7 @@ FocusScope {
         wrapMode: TextEdit.NoWrap
         selectByMouse: false
         persistentSelection: true
-        focus: visible && root.editorActive
+        focus: false
 
         onContentWidthChanged:
             root.scheduleHorizontalExtentUpdate()
@@ -638,6 +639,11 @@ FocusScope {
                     return
                 root.activated()
                 root.forceActiveFocus()
+                if (root.session
+                        && root.session.enabled
+                        && !root.session.multiSelectMode) {
+                    Qt.callLater(activeEditor.forceActiveFocus)
+                }
                 root.lastPointerX = mouse.x
                 root.lastPointerY = mouse.y
                 root.dragSelecting =
@@ -709,20 +715,11 @@ FocusScope {
         }
     }
 
-    Connections {
-        target: root.session ? root.session : null
-        ignoreUnknownSignals: true
-
-        function onInteractionEnabledChanged() {
-            if (root.session && root.session.enabled
-                    && root.editorActive) {
-                Qt.callLater(activeEditor.forceActiveFocus)
-            }
-        }
-    }
-
     Component.onCompleted: {
         updateViewport()
         Qt.callLater(syncActiveEditor)
+        if (editorActive && activeEditor.visible) {
+            Qt.callLater(activeEditor.forceActiveFocus)
+        }
     }
 }

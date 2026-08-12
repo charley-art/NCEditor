@@ -395,6 +395,7 @@ private slots:
     void workspaceViewKeepsPaneFontScalingIndependent();
     void normalizedScrollBarMapsBottomToFullRange();
     void findDialogQueuesActionsUntilSearchCompletes();
+    void findDialogRetainsFocusAcrossSearchTask();
     void editorStyleUsesConfiguredFontAndLineIndicator();
     void scrollSummaryTracksCursorLineIndependentlyOfViewport();
     void lineWindowPreservesViewportAnchorAcrossLineHeightChange();
@@ -1277,6 +1278,99 @@ void EditorCoreTests::findDialogQueuesActionsUntilSearchCompletes()
     QVERIFY2(
         qmlWarnings.isEmpty(),
         qPrintable(qmlWarnings.join(QLatin1Char('\n'))));
+}
+
+void EditorCoreTests::findDialogRetainsFocusAcrossSearchTask()
+{
+    WorkspaceTaskManager async;
+    EditorSession session;
+    QVERIFY(session.initialize(makeDocument(
+        QStringLiteral("s a sa"))));
+    session.setEnabled(true);
+    std::unique_ptr<CurrentFindSession> find =
+        makeFindSession(session, &async);
+    QVERIFY(find);
+
+    connect(
+        &async,
+        &WorkspaceTaskManager::busyChanged,
+        &session,
+        [&]() {
+            session.setEnabled(!async.isBusy());
+        });
+
+    const QString qmlDirectory = QFileInfo(
+        QFINDTESTDATA("../qml/EditorLineView.qml"))
+        .absolutePath();
+    QQmlEngine engine;
+    engine.addImportPath(qmlDirectory);
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("testSession"), &session);
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("testFindSession"), find.get());
+
+    QQmlComponent component(&engine);
+    component.setData(
+        QByteArrayLiteral(
+            "import QtQuick 2.15\n"
+            "import QtQuick.Controls 2.15\n"
+            "import \".\"\n"
+            "Item {\n"
+            "  width: 640; height: 300\n"
+            "  EditorLineView {\n"
+            "    anchors.fill: parent\n"
+            "    session: testSession\n"
+            "    editorActive: true\n"
+            "  }\n"
+            "  FindReplaceDialog {\n"
+            "    id: findDialog\n"
+            "    objectName: \"findDialog\"\n"
+            "    findSession: testFindSession\n"
+            "    parent: root\n"
+            "  }\n"
+            "  function openFind() { findDialog.open() }\n"
+            "}\n"),
+        QUrl::fromLocalFile(
+            qmlDirectory + QStringLiteral("/FocusTest.qml")));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem* rootItem =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(rootItem);
+
+    QQuickWindow window;
+    window.setGeometry(0, 0, 640, 300);
+    window.setOpacity(0.01);
+    rootItem->setParentItem(window.contentItem());
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
+    QVERIFY(QMetaObject::invokeMethod(
+        object.get(), "openFind"));
+
+    QObject* queryField = object->findChild<QObject*>(
+        QStringLiteral("findQueryField"));
+    QVERIFY(queryField);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        queryField->property("activeFocus").toBool(),
+        1000);
+
+    QTest::keyClick(
+        &window, Qt::Key_S, Qt::NoModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        queryField->property("text").toString(),
+        QStringLiteral("s"),
+        1000);
+    QTRY_VERIFY_WITH_TIMEOUT(!find->isLoading(), 5000);
+    QVERIFY(queryField->property("activeFocus").toBool());
+
+    QTest::keyClick(
+        &window, Qt::Key_A, Qt::NoModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        queryField->property("text").toString(),
+        QStringLiteral("sa"),
+        1000);
+    QVERIFY(queryField->property("activeFocus").toBool());
+    window.hide();
 }
 
 void EditorCoreTests::editorStyleUsesConfiguredFontAndLineIndicator()
