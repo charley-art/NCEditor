@@ -396,6 +396,8 @@ private slots:
     void normalizedScrollBarMapsBottomToFullRange();
     void findDialogQueuesActionsUntilSearchCompletes();
     void findDialogRetainsFocusAcrossSearchTask();
+    void selectedTextInputUsesUnifiedEditPipeline();
+    void selectionModeKeepsNativeInputAlive();
     void editorStyleUsesConfiguredFontAndLineIndicator();
     void scrollSummaryTracksCursorLineIndependentlyOfViewport();
     void lineWindowPreservesViewportAnchorAcrossLineHeightChange();
@@ -414,7 +416,7 @@ private slots:
     void editorErrorUtilMapsStableMessages();
     void consecutiveTypingUsesBoundedRopeLeaves();
     void sessionUndoRedoPropertiesTrackHistoryBranches();
-    void disabledSessionCanExitMultiSelectMode();
+    void disabledSessionCanClearSelection();
     void documentLengthLimitAcceptsExactBoundary();
     void documentGrowthLimitRejectsAllGrowthPaths();
     void documentGrowthLimitAllowsNonGrowingEditsAndHistory();
@@ -1316,6 +1318,7 @@ void EditorCoreTests::findDialogRetainsFocusAcrossSearchTask()
             "import QtQuick.Controls 2.15\n"
             "import \".\"\n"
             "Item {\n"
+            "  id: root\n"
             "  width: 640; height: 300\n"
             "  EditorLineView {\n"
             "    anchors.fill: parent\n"
@@ -1370,6 +1373,136 @@ void EditorCoreTests::findDialogRetainsFocusAcrossSearchTask()
         QStringLiteral("sa"),
         1000);
     QVERIFY(queryField->property("activeFocus").toBool());
+    window.hide();
+}
+
+void EditorCoreTests::selectedTextInputUsesUnifiedEditPipeline()
+{
+    EditorSession session;
+    QVERIFY(session.initialize(makeDocument(
+        QStringLiteral("ABC\nDEF\n"))));
+    session.cursor()->selectRange(1, 5);
+
+    QVERIFY(session.submitActiveLineText(
+        QStringLiteral("DEF"),
+        QStringLiteral("DxEF"),
+        2));
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("AxEF\n"));
+    QVERIFY(!session.hasSelection());
+    QCOMPARE(session.cursor()->position(), 2);
+
+    session.undo();
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("ABC\nDEF\n"));
+    QCOMPARE(session.cursor()->selectionStart(), 1);
+    QCOMPARE(session.cursor()->selectionEnd(), 5);
+}
+
+void EditorCoreTests::selectionModeKeepsNativeInputAlive()
+{
+    EditorSession session;
+    QVERIFY(session.initialize(makeDocument(
+        QStringLiteral("ABC\nDEF\n"))));
+    session.cursor()->selectRange(1, 5);
+
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QQmlEngine engine;
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    QQuickItem* view =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(view);
+
+    QQuickWindow window;
+    window.setGeometry(0, 0, 640, 180);
+    window.setOpacity(0.01);
+    view->setParentItem(window.contentItem());
+    view->setSize(QSizeF(640.0, 180.0));
+    QVERIFY(view->setProperty(
+        "session",
+        QVariant::fromValue(
+            static_cast<QObject*>(&session))));
+    QVERIFY(view->setProperty("editorActive", true));
+    QVERIFY(view->setProperty("selectionMode", true));
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
+
+    QQuickItem* editor = qobject_cast<QQuickItem*>(
+        view->findChild<QObject*>(
+            QStringLiteral("activeEditor")));
+    QVERIFY(editor);
+    QTRY_VERIFY_WITH_TIMEOUT(editor->isVisible(), 1000);
+    QVERIFY(!editor->property("readOnly").toBool());
+
+    session.setEnabled(false);
+    QCoreApplication::processEvents();
+    QVERIFY(editor->isVisible());
+    QVERIFY(editor->property("readOnly").toBool());
+    session.setEnabled(true);
+    QCoreApplication::processEvents();
+    QVERIFY(editor->isVisible());
+    QVERIFY(!editor->property("readOnly").toBool());
+
+    editor->forceActiveFocus();
+    QTRY_VERIFY_WITH_TIMEOUT(editor->hasActiveFocus(), 1000);
+
+    QTest::keyClick(
+        &window, Qt::Key_X, Qt::NoModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->allText(),
+        QStringLiteral("AxEF\n"),
+        1000);
+    QVERIFY(view->property("selectionMode").toBool());
+    QVERIFY(editor->isVisible());
+
+    QTest::keyClick(
+        &window, Qt::Key_Y, Qt::NoModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->allText(),
+        QStringLiteral("AxyEF\n"),
+        1000);
+
+    session.cursor()->selectRange(1, 3);
+    QCoreApplication::processEvents();
+    QInputMethodEvent commit;
+    commit.setCommitString(QStringLiteral("\u4E2D"));
+    QCoreApplication::sendEvent(editor, &commit);
+    QVERIFY(commit.isAccepted());
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.document()->allText(),
+        QStringLiteral("A\u4E2DEF\n"),
+        1000);
+
+    session.undo();
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("AxyEF\n"));
+    session.undo();
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("AxEF\n"));
+    session.undo();
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("ABC\nDEF\n"));
+
+    session.cursor()->selectRange(1, 5);
+    session.insertLineBreak();
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("A\nEF\n"));
+    session.undo();
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("ABC\nDEF\n"));
+    QCOMPARE(session.cursor()->selectionStart(), 1);
+    QCOMPARE(session.cursor()->selectionEnd(), 5);
+
+    session.deleteBackward();
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("AEF\n"));
+    session.undo();
+    QCOMPARE(session.document()->allText(),
+             QStringLiteral("ABC\nDEF\n"));
     window.hide();
 }
 
@@ -1958,23 +2091,17 @@ void EditorCoreTests::sessionUndoRedoPropertiesTrackHistoryBranches()
     QVERIFY(historySpy.count() >= 5);
 }
 
-void EditorCoreTests::disabledSessionCanExitMultiSelectMode()
+void EditorCoreTests::disabledSessionCanClearSelection()
 {
     EditorSession session;
     QVERIFY(session.initialize(
         makeDocument(QStringLiteral("G54\n"))));
-    session.setMultiSelectMode(true);
     session.cursor()->selectRange(0, 3);
-    QVERIFY(session.multiSelectMode());
     QVERIFY(session.hasSelection());
 
     session.setEnabled(false);
-    session.setMultiSelectMode(false);
-    QVERIFY(!session.multiSelectMode());
+    session.clearSelection();
     QVERIFY(!session.hasSelection());
-
-    session.setMultiSelectMode(true);
-    QVERIFY(!session.multiSelectMode());
 }
 
 void EditorCoreTests::documentLengthLimitAcceptsExactBoundary()
@@ -3017,7 +3144,6 @@ void EditorCoreTests::repeatedEdgeSelectionContinuesScrollingAndExtendingSelecti
     EditorLineWindowModel* model =
         session.lineWindowModelForTests();
     model->setViewportMetrics(120.0, 30.0);
-    session.setMultiSelectMode(true);
     session.setCursorAtLineColumn(0, 2, false);
     const int anchor = session.cursor()->selection().anchor;
 
@@ -3073,6 +3199,7 @@ void EditorCoreTests::threadedQuickWindowSelectionStressStaysOnOwnedThreads()
         QVariant::fromValue(
             static_cast<QObject*>(&session))));
     QVERIFY(item->setProperty("editorActive", true));
+    QVERIFY(item->setProperty("selectionMode", true));
 
     EditorLineWindowModel* model =
         session.lineWindowModelForTests();
@@ -3082,7 +3209,6 @@ void EditorCoreTests::threadedQuickWindowSelectionStressStaysOnOwnedThreads()
     window.show();
     QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
 
-    session.setMultiSelectMode(true);
     QTest::mousePress(
         &window,
         Qt::LeftButton,
@@ -3120,7 +3246,6 @@ void EditorCoreTests::edgeSelectionStopsAtConfiguredLimit()
     EditorLineWindowModel* model =
         session.lineWindowModelForTests();
     model->setViewportMetrics(120.0, 30.0);
-    session.setMultiSelectMode(true);
     session.cursor()->setPosition(0);
     model->scrollByPixels(
         55000 * model->lineHeight());
@@ -3258,7 +3383,6 @@ void EditorCoreTests::qmlSemanticHighlightsUseFullLineGeometry()
     EditorSession session;
     QVERIFY(session.initialize(makeDocument(
         QStringLiteral("safasfasaf\n\nasf"))));
-    session.setMultiSelectMode(true);
     session.cursor()->selectRange(0, 12);
 
     const QString qmlPath =

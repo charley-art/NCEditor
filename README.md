@@ -3,8 +3,8 @@
 使用 Qt 5.15.1、QML 和 C++14 实现的大文件 NC 文本编辑器。
 
 当前架构以
-[editor_architecture_call_relationships_v21.md](editor_architecture_call_relationships_v21.md)
-为基准，V20 及更早版本作为历史设计记录保留。
+[editor_architecture_call_relationships_v22.md](editor_architecture_call_relationships_v22.md)
+为基准，V21 及更早版本作为历史设计记录保留。
 
 ## 架构
 
@@ -12,7 +12,7 @@
 - `WorkspaceTaskManager` 统一执行加载、保存和搜索，当前最多运行一个耗时任务。
 - QML `EditorLineView` 与 `EditorSession` 一一对应，使用原生 `ListView`
   显示两屏左右的行窗口，并由唯一活动 `TextEdit` 接收输入法和键盘输入。
-- `EditorSession` 统一接收编辑命令并协调 Cursor、文档和行窗口，不计算像素几何。
+- `EditorSession` 统一接收明确的编辑和导航命令并协调 Cursor、文档和行窗口，不保存选择模式或计算像素几何。
 - `CurrentFindSession` 绑定抽象 `FindTarget`，独立管理当前查询、匹配窗口、导航和搜索任务。
 - `DocumentModel` 是文档聚合根，持有 `PersistentRope` 和 `UndoManager`。
 - `EditCommand` 只描述文本变化，真正修改由 `DocumentModel` 完成。
@@ -33,17 +33,17 @@
 - 同时最多打开四个编辑窗口。
 
 编辑器不访问系统剪贴板。文档操作快捷键和 Shift 扩展选区保持禁用；
-选区只能在长按菜单开启多选后通过鼠标拖动形成。
+选区只能在固定编辑菜单开启选择模式后通过鼠标拖动形成。
 
 ## 已实现
 
 - UTF-8、UTF-8 BOM、UTF-16 LE/BE 和 GB18030 探测。
 - 分块加载、分块保存以及 LF/CRLF 归一化和恢复。
-- 光标移动、鼠标多选、内部复制粘贴和原生 Qt 输入法。
+- 光标移动、鼠标多选、选区直接输入替换、内部复制粘贴和原生 Qt 输入法。
 - 插入、删除、批量替换、撤销和恢复。
 - 大文件有界行窗口、虚拟滚动和长行水平滚动。
 - 异步搜索、精确匹配计数、有界结果窗口和跨窗口导航。
-- 可滚动侧边栏、长按浮动菜单和唯一查找替换对话框。
+- 可滚动侧边栏、每窗口固定编辑菜单和唯一查找替换对话框。
 - 新建/打开替换当前窗口，打开更多追加窗口。
 - 脏文档替换或关闭前的保存、放弃和取消流程。
 

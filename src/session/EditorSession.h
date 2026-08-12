@@ -27,7 +27,6 @@ class EditorSession : public QObject {
     Q_PROPERTY(bool dirty READ isDirty NOTIFY dirtyChanged)
     Q_PROPERTY(bool enabled READ isEnabled NOTIFY interactionEnabledChanged)
     Q_PROPERTY(QObject* lineModel READ lineModel CONSTANT)
-    Q_PROPERTY(bool multiSelectMode READ multiSelectMode WRITE setMultiSelectMode NOTIFY multiSelectModeChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
 
 public:
@@ -70,15 +69,13 @@ public:
     void replaceRanges(const QVector<QPair<int, int>>& ranges, const QString& text);
 #endif
 
-    bool multiSelectMode() const;
-    void setMultiSelectMode(bool enabled);
     bool hasSelection() const;
     bool isEnabled() const;
     void setEnabled(bool enabled);
 
     Q_INVOKABLE void setCursorAtLineColumn(
         int line, int column, bool extend);
-    Q_INVOKABLE bool applyActiveLineEdit(
+    Q_INVOKABLE bool submitActiveLineText(
         const QString& previousText,
         const QString& nextText,
         int cursorColumn);
@@ -104,7 +101,6 @@ signals:
     void selectionChanged();
     void dirtyChanged();
     void filePathChanged();
-    void multiSelectModeChanged();
     void historyChanged();
     void interactionEnabledChanged();
     void errorOccurred(EditorErrorCode error);
@@ -134,7 +130,6 @@ private:
     std::unique_ptr<EditorLineWindowModel> m_lineModel;
     std::unique_ptr<SessionFindTarget> m_findTarget;
     EditorClipboard* m_clipboard = nullptr;
-    bool m_multiSelectMode = false;
     bool m_enabled = true;
     bool m_shuttingDown = false;
 };

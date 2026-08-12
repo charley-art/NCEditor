@@ -11,6 +11,7 @@ Rectangle {
     property bool active: false
     property var recentFilePaths: []
     property bool workspaceEnabled: true
+    property bool selectionMode: false
     property int editorFontPixelSize: 18
     readonly property int minimumEditorFontPixelSize: 12
     readonly property int maximumEditorFontPixelSize: 32
@@ -44,8 +45,14 @@ Rectangle {
         property string iconKey: "select"
         property bool enabled: !!root.sessionObject && root.sessionObject.enabled
         property bool checkable: true
-        property bool checked: root.sessionObject ? root.sessionObject.multiSelectMode : false
-        function trigger() { if (root.sessionObject) root.sessionObject.multiSelectMode = !root.sessionObject.multiSelectMode }
+        property bool checked: root.selectionMode
+        function trigger() {
+            if (!root.sessionObject)
+                return
+            root.selectionMode = !root.selectionMode
+            if (!root.selectionMode)
+                root.sessionObject.clearSelection()
+        }
     }
     QtObject {
         id: copyAction
@@ -137,6 +144,7 @@ Rectangle {
             Layout.fillHeight: true
             session: root.sessionObject
             editorActive: root.active
+            selectionMode: root.selectionMode
             editorFontPixelSize: root.editorFontPixelSize
             minimumEditorFontPixelSize:
                 root.minimumEditorFontPixelSize
@@ -223,9 +231,16 @@ Rectangle {
 
     onActiveChanged: {
         if (!active) {
+            root.selectionMode = false
             if (root.sessionObject)
-                root.sessionObject.multiSelectMode = false
+                root.sessionObject.clearSelection()
             recentFileSelector.closePopup()
         }
+    }
+
+    onSessionObjectChanged: {
+        selectionMode = false
+        if (sessionObject)
+            sessionObject.clearSelection()
     }
 }

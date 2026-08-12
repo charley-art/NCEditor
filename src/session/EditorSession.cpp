@@ -552,23 +552,6 @@ void EditorSession::replaceRanges(const QVector<QPair<int, int>>& ranges,
         after));
 }
 
-bool EditorSession::multiSelectMode() const { return m_multiSelectMode; }
-
-void EditorSession::setMultiSelectMode(bool enabled)
-{
-    if (!m_enabled && enabled) {
-        return;
-    }
-    if (m_multiSelectMode == enabled) {
-        return;
-    }
-    m_multiSelectMode = enabled;
-    if (!enabled) {
-        m_cursor->clearSelection();
-    }
-    emit multiSelectModeChanged();
-}
-
 bool EditorSession::hasSelection() const { return m_cursor->hasSelection(); }
 bool EditorSession::isEnabled() const { return m_enabled; }
 
@@ -595,7 +578,7 @@ void EditorSession::setCursorAtLineColumn(
     int target =
         m_document->offsetFromLineColumn(line, column);
     SelectionMode mode = SelectionMode::Move;
-    if (extend && m_multiSelectMode) {
+    if (extend) {
         const int anchor = m_cursor->anchor();
         const int maximum =
             EditorLimits::maximumSelectionQChars();
@@ -607,13 +590,12 @@ void EditorSession::setCursorAtLineColumn(
     m_cursor->setPosition(target, mode);
 }
 
-bool EditorSession::applyActiveLineEdit(
+bool EditorSession::submitActiveLineText(
     const QString& previousText,
     const QString& nextText,
     int cursorColumn)
 {
     if (!m_enabled
-        || m_multiSelectMode
         || nextText.contains(QLatin1Char('\n'))
         || nextText.contains(QLatin1Char('\r'))
         || previousText
@@ -654,6 +636,18 @@ bool EditorSession::applyActiveLineEdit(
         nextText.mid(
             prefix,
             nextText.length() - prefix - suffix);
+
+    if (m_cursor->hasSelection()) {
+        const SelectionRange selection =
+            m_cursor->snapshot().selection;
+        const int revisionBefore = m_document->revision();
+        replaceRange(
+            selection.start(),
+            selection.end() - selection.start(),
+            insertedText);
+        return m_document->revision() != revisionBefore;
+    }
+
     const int revisionBefore = m_document->revision();
     replaceRange(
         offset,
@@ -791,7 +785,7 @@ void EditorSession::redo()
 
 void EditorSession::clearSelection()
 {
-    if (m_enabled) {
+    if (!m_shuttingDown) {
         m_cursor->clearSelection();
     }
 }

@@ -6,6 +6,7 @@ FocusScope {
 
     property var session
     property bool editorActive: false
+    property bool selectionMode: false
     property bool dragSelecting: false
     property real lastPointerX: 0
     property real lastPointerY: 0
@@ -211,6 +212,15 @@ FocusScope {
         Qt.callLater(ensureActiveCursorVisible)
     }
 
+    function requestEditorFocus() {
+        if (session
+                && session.enabled
+                && editorActive
+                && activeEditor.visible) {
+            Qt.callLater(activeEditor.forceActiveFocus)
+        }
+    }
+
     function isBlockedShiftCommand(key) {
         return key === Qt.Key_Left
                 || key === Qt.Key_Right
@@ -237,9 +247,8 @@ FocusScope {
         Qt.callLater(syncActiveEditor)
     }
     onEditorActiveChanged: {
-        if (editorActive && activeEditor.visible) {
-            Qt.callLater(activeEditor.forceActiveFocus)
-        }
+        if (editorActive)
+            requestEditorFocus()
     }
 
     ListView {
@@ -447,8 +456,6 @@ FocusScope {
         z: 2
         visible: !!root.session
                  && root.editorActive
-                 && root.session.enabled
-                 && !root.session.multiSelectMode
                  && root.session.lineModel.currentLine
                     >= root.session.lineModel.windowStartLine
                  && root.session.lineModel.currentLine
@@ -470,7 +477,7 @@ FocusScope {
         textFormat: TextEdit.PlainText
         color: "#FFFFFF"
         selectionColor: root.session
-                        && root.session.multiSelectMode
+                        && root.selectionMode
                         ? "#00472E"
                         : "#457ECE"
         selectedTextColor: "#FFFFFF"
@@ -479,6 +486,8 @@ FocusScope {
         wrapMode: TextEdit.NoWrap
         selectByMouse: false
         persistentSelection: true
+        readOnly: !root.session
+                  || !root.session.enabled
         focus: false
 
         onContentWidthChanged:
@@ -489,11 +498,15 @@ FocusScope {
                 return
             var nextText = text
             var nextCursor = cursorPosition
-            if (root.session.applyActiveLineEdit(
+            var replacedSelection = root.session.hasSelection
+            if (root.session.submitActiveLineText(
                         acceptedText,
                         nextText,
                         nextCursor)) {
-                acceptedText = nextText
+                if (replacedSelection)
+                    root.syncActiveEditor()
+                else
+                    acceptedText = nextText
             } else {
                 Qt.callLater(root.syncActiveEditor)
             }
@@ -503,6 +516,7 @@ FocusScope {
             if (!syncing
                     && activeFocus
                     && root.session
+                    && !root.session.hasSelection
                     && text === acceptedText) {
                 root.session.setCursorAtLineColumn(
                             root.session.lineModel.currentLine,
@@ -530,6 +544,19 @@ FocusScope {
             }
             if (inputMethodComposing)
                 return
+
+            if (root.session.hasSelection) {
+                if (event.key === Qt.Key_Left) {
+                    root.session.moveCursorLeft()
+                    event.accepted = true
+                    return
+                }
+                if (event.key === Qt.Key_Right) {
+                    root.session.moveCursorRight()
+                    event.accepted = true
+                    return
+                }
+            }
 
             switch (event.key) {
             case Qt.Key_Return:
@@ -625,7 +652,7 @@ FocusScope {
             root.dragSelecting = false
             if (root.editorActive
                     && activeEditor.visible) {
-                Qt.callLater(activeEditor.forceActiveFocus)
+                root.requestEditorFocus()
             }
         }
 
@@ -638,19 +665,14 @@ FocusScope {
                 if (root.pinchActive)
                     return
                 root.activated()
-                root.forceActiveFocus()
-                if (root.session
-                        && root.session.enabled
-                        && !root.session.multiSelectMode) {
-                    Qt.callLater(activeEditor.forceActiveFocus)
-                }
                 root.lastPointerX = mouse.x
                 root.lastPointerY = mouse.y
                 root.dragSelecting =
                         root.session
-                        && root.session.multiSelectMode
+                        && root.selectionMode
                 root.setCursorAtPoint(mouse.x, mouse.y, false)
                 Qt.callLater(root.syncActiveEditor)
+                root.requestEditorFocus()
             }
 
             onPositionChanged: {
@@ -664,7 +686,10 @@ FocusScope {
                 }
             }
 
-            onReleased: root.dragSelecting = false
+            onReleased: {
+                root.dragSelecting = false
+                root.requestEditorFocus()
+            }
             onCanceled: root.dragSelecting = false
             onWheel: {
                 if (!root.session || !root.session.enabled)
@@ -718,8 +743,6 @@ FocusScope {
     Component.onCompleted: {
         updateViewport()
         Qt.callLater(syncActiveEditor)
-        if (editorActive && activeEditor.visible) {
-            Qt.callLater(activeEditor.forceActiveFocus)
-        }
+        requestEditorFocus()
     }
 }

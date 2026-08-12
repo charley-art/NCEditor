@@ -53,6 +53,7 @@ private slots:
     void qmlViewUsesNativeWindowedComponents();
     void qmlEditMenuIsFixedAndAlwaysAvailable();
     void qmlFontScalingStateIsPaneLocal();
+    void selectionModeIsViewStateNotSessionState();
     void sessionHasNoCustomRenderPipeline();
     void runtimeBuildExcludesLegacyViewLayout();
     void runtimeBuildExcludesPaintedEditor();
@@ -403,6 +404,44 @@ void ArchitectureTests::qmlFontScalingStateIsPaneLocal()
         "property int editorFontPixelSize: 18"));
     QVERIFY(paneContents.contains(
         "root.setEditorFontPixelSize(pixelSize)"));
+}
+
+void ArchitectureTests::selectionModeIsViewStateNotSessionState()
+{
+    const QString sessionPath =
+        QFINDTESTDATA("../src/session/EditorSession.h");
+    const QString panePath =
+        QFINDTESTDATA("../qml/EditorPane.qml");
+    const QString lineViewPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QVERIFY(!sessionPath.isEmpty());
+    QVERIFY(!panePath.isEmpty());
+    QVERIFY(!lineViewPath.isEmpty());
+
+    QFile sessionFile(sessionPath);
+    QFile paneFile(panePath);
+    QFile lineViewFile(lineViewPath);
+    QVERIFY(sessionFile.open(QIODevice::ReadOnly));
+    QVERIFY(paneFile.open(QIODevice::ReadOnly));
+    QVERIFY(lineViewFile.open(QIODevice::ReadOnly));
+    const QByteArray sessionContents = sessionFile.readAll();
+    const QByteArray paneContents = paneFile.readAll();
+    const QByteArray lineViewContents = lineViewFile.readAll();
+
+    QVERIFY(!sessionContents.contains("multiSelectMode"));
+    QVERIFY(sessionContents.contains("submitActiveLineText"));
+    QVERIFY(paneContents.contains(
+        "property bool selectionMode: false"));
+    QVERIFY(paneContents.contains(
+        "onSessionObjectChanged: {"));
+    QVERIFY(paneContents.contains(
+        "sessionObject.clearSelection()"));
+    QVERIFY(lineViewContents.contains(
+        "property bool selectionMode: false"));
+    QVERIFY(!lineViewContents.contains(
+        "&& !root.session.multiSelectMode"));
+    QVERIFY(lineViewContents.contains(
+        "readOnly: !root.session"));
 }
 
 void ArchitectureTests::sessionHasNoCustomRenderPipeline()
