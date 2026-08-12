@@ -12,15 +12,25 @@ Rectangle {
     property var recentFilePaths: []
     property bool workspaceEnabled: true
     property int editorFontPixelSize: 18
-    property int minimumEditorFontPixelSize: 12
-    property int maximumEditorFontPixelSize: 32
+    readonly property int minimumEditorFontPixelSize: 12
+    readonly property int maximumEditorFontPixelSize: 32
     readonly property real headerHeight: 40
 
     signal activated()
     signal closeRequested()
     signal findRequested()
-    signal editorFontSizeRequested(int pixelSize)
     signal fileSwitchRequested(string filePath)
+
+    function setEditorFontPixelSize(pixelSize) {
+        editorFontPixelSize = Math.max(
+                    minimumEditorFontPixelSize,
+                    Math.min(maximumEditorFontPixelSize,
+                             Math.round(pixelSize)))
+    }
+
+    function adjustEditorFontSize(delta) {
+        setEditorFontPixelSize(editorFontPixelSize + delta)
+    }
 
     color: "#0f1623"
     border.color: active ? "#101724" : "#050914"
@@ -159,7 +169,7 @@ Rectangle {
                                x,
                                y + root.headerHeight)
             onFontSizeRequested:
-                root.editorFontSizeRequested(pixelSize)
+                root.setEditorFontPixelSize(pixelSize)
         }
     }
 

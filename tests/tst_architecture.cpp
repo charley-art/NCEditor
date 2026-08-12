@@ -51,6 +51,7 @@ private slots:
     void failedRedoStaysAvailable();
     void lineWindowModelHasBoundedPresentationResponsibility();
     void qmlViewUsesNativeWindowedComponents();
+    void qmlFontScalingStateIsPaneLocal();
     void sessionHasNoCustomRenderPipeline();
     void runtimeBuildExcludesLegacyViewLayout();
     void runtimeBuildExcludesPaintedEditor();
@@ -330,6 +331,43 @@ void ArchitectureTests::qmlViewUsesNativeWindowedComponents()
     QVERIFY(!contents.contains("Canvas"));
     QVERIFY(!contents.contains("TextEdit.RichText"));
     QVERIFY(!contents.contains("selectionIncludesNewline"));
+}
+
+void ArchitectureTests::qmlFontScalingStateIsPaneLocal()
+{
+    const QString mainPath =
+        QFINDTESTDATA("../qml/Main.qml");
+    const QString workspaceViewPath =
+        QFINDTESTDATA("../qml/EditorWorkspaceView.qml");
+    const QString panePath =
+        QFINDTESTDATA("../qml/EditorPane.qml");
+    QVERIFY(!mainPath.isEmpty());
+    QVERIFY(!workspaceViewPath.isEmpty());
+    QVERIFY(!panePath.isEmpty());
+
+    QFile mainFile(mainPath);
+    QFile workspaceViewFile(workspaceViewPath);
+    QFile paneFile(panePath);
+    QVERIFY(mainFile.open(QIODevice::ReadOnly));
+    QVERIFY(workspaceViewFile.open(QIODevice::ReadOnly));
+    QVERIFY(paneFile.open(QIODevice::ReadOnly));
+    const QByteArray mainContents = mainFile.readAll();
+    const QByteArray workspaceViewContents =
+        workspaceViewFile.readAll();
+    const QByteArray paneContents = paneFile.readAll();
+
+    QVERIFY(!mainContents.contains(
+        "property int editorFontPixelSize"));
+    QVERIFY(mainContents.contains(
+        "increaseActiveEditorFontSize"));
+    QVERIFY(mainContents.contains(
+        "decreaseActiveEditorFontSize"));
+    QVERIFY(workspaceViewContents.contains(
+        "paneRepeater.itemAt(index)"));
+    QVERIFY(paneContents.contains(
+        "property int editorFontPixelSize: 18"));
+    QVERIFY(paneContents.contains(
+        "root.setEditorFontPixelSize(pixelSize)"));
 }
 
 void ArchitectureTests::sessionHasNoCustomRenderPipeline()

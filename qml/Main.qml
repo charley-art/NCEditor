@@ -14,24 +14,6 @@ ApplicationWindow {
 
     property var activeSession: editorWorkspace.activeSession
     property bool saveAsForPendingAction: false
-    property int editorFontPixelSize: 18
-    readonly property int minimumEditorFontPixelSize: 12
-    readonly property int maximumEditorFontPixelSize: 32
-
-    function setEditorFontPixelSize(pixelSize) {
-        editorFontPixelSize = Math.max(
-                    minimumEditorFontPixelSize,
-                    Math.min(maximumEditorFontPixelSize,
-                             Math.round(pixelSize)))
-    }
-
-    function increaseEditorFontSize() {
-        setEditorFontPixelSize(editorFontPixelSize + 2)
-    }
-
-    function decreaseEditorFontSize() {
-        setEditorFontPixelSize(editorFontPixelSize - 2)
-    }
 
     FileDialog {
         id: openDialog
@@ -205,11 +187,12 @@ ApplicationWindow {
         property string iconKey: "fontDecrease"
         property bool enabled: editorWorkspace.activeIndex >= 0
                                && editorWorkspace.enabled
-                               && window.editorFontPixelSize
-                                  > window.minimumEditorFontPixelSize
+                               && workspaceView.canDecreaseEditorFont
         property bool checkable: false
         property bool checked: false
-        function trigger() { window.decreaseEditorFontSize() }
+        function trigger() {
+            workspaceView.decreaseActiveEditorFontSize()
+        }
     }
     QtObject {
         id: increaseFontAction
@@ -217,11 +200,12 @@ ApplicationWindow {
         property string iconKey: "fontIncrease"
         property bool enabled: editorWorkspace.activeIndex >= 0
                                && editorWorkspace.enabled
-                               && window.editorFontPixelSize
-                                  < window.maximumEditorFontPixelSize
+                               && workspaceView.canIncreaseEditorFont
         property bool checkable: false
         property bool checked: false
-        function trigger() { window.increaseEditorFontSize() }
+        function trigger() {
+            workspaceView.increaseActiveEditorFontSize()
+        }
     }
     QtObject {
         id: runAction
@@ -277,13 +261,6 @@ ApplicationWindow {
                 id: workspaceView
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                editorFontPixelSize: window.editorFontPixelSize
-                minimumEditorFontPixelSize:
-                    window.minimumEditorFontPixelSize
-                maximumEditorFontPixelSize:
-                    window.maximumEditorFontPixelSize
-                onEditorFontSizeRequested:
-                    window.setEditorFontPixelSize(pixelSize)
                 onFindRequested: {
                     if (editorWorkspace.beginFind())
                         findDialog.open()

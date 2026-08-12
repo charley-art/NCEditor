@@ -581,6 +581,12 @@ FocusScope {
         pinch.maximumScale: 4.0
 
         onPinchStarted: {
+            root.activated()
+            if (!root.session
+                    || !root.session.enabled) {
+                pinch.accepted = false
+                return
+            }
             root.pinchActive = true
             root.dragSelecting = false
             root.pinchStartFontPixelSize =

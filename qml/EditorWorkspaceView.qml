@@ -5,11 +5,57 @@ import QtQuick.Layouts 1.15
 Item {
     id: root
     property var editActionsFactory
-    property int editorFontPixelSize: 18
-    property int minimumEditorFontPixelSize: 12
-    property int maximumEditorFontPixelSize: 32
+    readonly property int defaultEditorFontPixelSize: 18
+    readonly property int minimumEditorFontPixelSize: 12
+    readonly property int maximumEditorFontPixelSize: 32
+    property int activeEditorFontPixelSize:
+        defaultEditorFontPixelSize
+    readonly property bool canDecreaseEditorFont:
+        editorWorkspace.activeIndex >= 0
+        && activeEditorFontPixelSize
+           > minimumEditorFontPixelSize
+    readonly property bool canIncreaseEditorFont:
+        editorWorkspace.activeIndex >= 0
+        && activeEditorFontPixelSize
+           < maximumEditorFontPixelSize
     signal findRequested()
-    signal editorFontSizeRequested(int pixelSize)
+
+    function activePane() {
+        var index = editorWorkspace.activeIndex
+        if (index < 0)
+            return null
+        return paneRepeater.itemAt(index)
+    }
+
+    function decreaseActiveEditorFontSize() {
+        var pane = activePane()
+        if (pane) {
+            pane.adjustEditorFontSize(-2)
+            syncActiveEditorFontSize()
+        }
+    }
+
+    function increaseActiveEditorFontSize() {
+        var pane = activePane()
+        if (pane) {
+            pane.adjustEditorFontSize(2)
+            syncActiveEditorFontSize()
+        }
+    }
+
+    function syncActiveEditorFontSize() {
+        var pane = activePane()
+        activeEditorFontPixelSize = pane
+                ? pane.editorFontPixelSize
+                : defaultEditorFontPixelSize
+    }
+
+    Connections {
+        target: editorWorkspace
+        function onActiveIndexChanged() {
+            Qt.callLater(root.syncActiveEditorFontSize)
+        }
+    }
 
     Label {
         anchors.centerIn: parent
@@ -28,6 +74,7 @@ Item {
         visible: editorWorkspace.sessionCount > 0
 
         Repeater {
+            id: paneRepeater
             model: editorWorkspace
 
             delegate: EditorPane {
@@ -43,17 +90,14 @@ Item {
                 active: model.active
                 recentFilePaths: editorWorkspace.recentFilePaths
                 workspaceEnabled: editorWorkspace.enabled
-                editorFontPixelSize: root.editorFontPixelSize
-                minimumEditorFontPixelSize:
-                    root.minimumEditorFontPixelSize
-                maximumEditorFontPixelSize:
-                    root.maximumEditorFontPixelSize
 
                 onActivated: editorWorkspace.activeIndex = index
                 onCloseRequested: editorWorkspace.closeSession(index)
                 onFindRequested: root.findRequested()
-                onEditorFontSizeRequested:
-                    root.editorFontSizeRequested(pixelSize)
+                onEditorFontPixelSizeChanged: {
+                    if (index === editorWorkspace.activeIndex)
+                        root.syncActiveEditorFontSize()
+                }
                 onFileSwitchRequested: {
                     editorWorkspace.switchSessionFile(
                         index, filePath)
@@ -61,4 +105,7 @@ Item {
             }
         }
     }
+
+    Component.onCompleted:
+        Qt.callLater(syncActiveEditorFontSize)
 }

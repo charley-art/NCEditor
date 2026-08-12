@@ -28,6 +28,7 @@
 #include <QKeyEvent>
 #include <QPointer>
 #include <QQmlComponent>
+#include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlPropertyMap>
 #include <QQuickItem>
@@ -391,6 +392,7 @@ private slots:
     void recentFileComboBoxModelsAndBounds();
     void qmlLineViewUsesBoundedModelAndPersistentEditor();
     void qmlLineViewSupportsBoundedFontScaling();
+    void workspaceViewKeepsPaneFontScalingIndependent();
     void normalizedScrollBarMapsBottomToFullRange();
     void findDialogQueuesActionsUntilSearchCompletes();
     void editorStyleUsesConfiguredFontAndLineIndicator();
@@ -1090,6 +1092,76 @@ void EditorCoreTests::qmlLineViewSupportsBoundedFontScaling()
         Q_ARG(QVariant, QVariant(150.0))));
     QCOMPARE(fontRequestSpy.count(), 1);
     QCOMPARE(fontRequestSpy.takeFirst().at(0).toInt(), 12);
+    window.hide();
+}
+
+void EditorCoreTests::workspaceViewKeepsPaneFontScalingIndependent()
+{
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString filePath =
+        tempDir.filePath(QStringLiteral("second.nc"));
+    QVERIFY(writeUtf8File(
+        filePath, QByteArrayLiteral("G54\nM30\n")));
+
+    EditorWorkspace workspace;
+    workspace.createNewDocument();
+    workspace.openAdditionalFile(filePath);
+    QTRY_VERIFY_WITH_TIMEOUT(!workspace.isLoading(), 5000);
+    QCOMPARE(workspace.sessionCount(), 2);
+    QCOMPARE(workspace.activeIndex(), 1);
+
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorWorkspaceView.qml");
+    QVERIFY2(QFile::exists(qmlPath), qPrintable(qmlPath));
+
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("editorWorkspace"), &workspace);
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+
+    QQuickItem* view =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(view);
+    QQuickWindow window;
+    window.setGeometry(0, 0, 900, 500);
+    window.setOpacity(0.01);
+    view->setParentItem(window.contentItem());
+    view->setSize(QSizeF(900.0, 500.0));
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        object->property("activeEditorFontPixelSize").toInt(),
+        18,
+        1000);
+
+    QVERIFY(QMetaObject::invokeMethod(
+        object.get(), "increaseActiveEditorFontSize"));
+    QTRY_COMPARE_WITH_TIMEOUT(
+        object->property("activeEditorFontPixelSize").toInt(),
+        20,
+        1000);
+
+    workspace.setActiveIndex(0);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        object->property("activeEditorFontPixelSize").toInt(),
+        18,
+        1000);
+    QVERIFY(QMetaObject::invokeMethod(
+        object.get(), "decreaseActiveEditorFontSize"));
+    QTRY_COMPARE_WITH_TIMEOUT(
+        object->property("activeEditorFontPixelSize").toInt(),
+        16,
+        1000);
+
+    workspace.setActiveIndex(1);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        object->property("activeEditorFontPixelSize").toInt(),
+        20,
+        1000);
     window.hide();
 }
 
