@@ -53,7 +53,7 @@ private slots:
     void qmlViewUsesNativeWindowedComponents();
     void qmlEditMenuIsFixedAndAlwaysAvailable();
     void qmlFontScalingStateIsPaneLocal();
-    void selectionModeIsViewStateNotSessionState();
+    void selectionIsDirectViewGesture();
     void sessionHasNoCustomRenderPipeline();
     void runtimeBuildExcludesLegacyViewLayout();
     void runtimeBuildExcludesPaintedEditor();
@@ -406,7 +406,7 @@ void ArchitectureTests::qmlFontScalingStateIsPaneLocal()
         "root.setEditorFontPixelSize(pixelSize)"));
 }
 
-void ArchitectureTests::selectionModeIsViewStateNotSessionState()
+void ArchitectureTests::selectionIsDirectViewGesture()
 {
     const QString sessionPath =
         QFINDTESTDATA("../src/session/EditorSession.h");
@@ -430,16 +430,17 @@ void ArchitectureTests::selectionModeIsViewStateNotSessionState()
 
     QVERIFY(!sessionContents.contains("multiSelectMode"));
     QVERIFY(sessionContents.contains("submitActiveLineText"));
-    QVERIFY(paneContents.contains(
-        "property bool selectionMode: false"));
+    QVERIFY(!paneContents.contains("selectAction"));
+    QVERIFY(!paneContents.contains("selectionMode"));
     QVERIFY(paneContents.contains(
         "onSessionObjectChanged: {"));
     QVERIFY(paneContents.contains(
         "sessionObject.clearSelection()"));
+    QVERIFY(!lineViewContents.contains("selectionMode"));
     QVERIFY(lineViewContents.contains(
-        "property bool selectionMode: false"));
-    QVERIFY(!lineViewContents.contains(
-        "&& !root.session.multiSelectMode"));
+        "root.dragSelecting ="));
+    QVERIFY(lineViewContents.contains(
+        "&& root.session.enabled"));
     QVERIFY(lineViewContents.contains(
         "readOnly: !root.session"));
 }

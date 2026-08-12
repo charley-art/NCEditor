@@ -397,7 +397,7 @@ private slots:
     void findDialogQueuesActionsUntilSearchCompletes();
     void findDialogRetainsFocusAcrossSearchTask();
     void selectedTextInputUsesUnifiedEditPipeline();
-    void selectionModeKeepsNativeInputAlive();
+    void directSelectionKeepsNativeInputAlive();
     void editorStyleUsesConfiguredFontAndLineIndicator();
     void scrollSummaryTracksCursorLineIndependentlyOfViewport();
     void lineWindowPreservesViewportAnchorAcrossLineHeightChange();
@@ -1399,7 +1399,7 @@ void EditorCoreTests::selectedTextInputUsesUnifiedEditPipeline()
     QCOMPARE(session.cursor()->selectionEnd(), 5);
 }
 
-void EditorCoreTests::selectionModeKeepsNativeInputAlive()
+void EditorCoreTests::directSelectionKeepsNativeInputAlive()
 {
     EditorSession session;
     QVERIFY(session.initialize(makeDocument(
@@ -1427,7 +1427,6 @@ void EditorCoreTests::selectionModeKeepsNativeInputAlive()
         QVariant::fromValue(
             static_cast<QObject*>(&session))));
     QVERIFY(view->setProperty("editorActive", true));
-    QVERIFY(view->setProperty("selectionMode", true));
     window.show();
     QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
 
@@ -1456,7 +1455,6 @@ void EditorCoreTests::selectionModeKeepsNativeInputAlive()
         session.document()->allText(),
         QStringLiteral("AxEF\n"),
         1000);
-    QVERIFY(view->property("selectionMode").toBool());
     QVERIFY(editor->isVisible());
 
     QTest::keyClick(
@@ -3199,8 +3197,6 @@ void EditorCoreTests::threadedQuickWindowSelectionStressStaysOnOwnedThreads()
         QVariant::fromValue(
             static_cast<QObject*>(&session))));
     QVERIFY(item->setProperty("editorActive", true));
-    QVERIFY(item->setProperty("selectionMode", true));
-
     EditorLineWindowModel* model =
         session.lineWindowModelForTests();
     QSignalSpy presentationSpy(

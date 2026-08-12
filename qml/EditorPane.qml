@@ -11,7 +11,6 @@ Rectangle {
     property bool active: false
     property var recentFilePaths: []
     property bool workspaceEnabled: true
-    property bool selectionMode: false
     property int editorFontPixelSize: 18
     readonly property int minimumEditorFontPixelSize: 12
     readonly property int maximumEditorFontPixelSize: 32
@@ -39,21 +38,6 @@ Rectangle {
     radius: 0
     clip: true
 
-    QtObject {
-        id: selectAction
-        property string text: "选择"
-        property string iconKey: "select"
-        property bool enabled: !!root.sessionObject && root.sessionObject.enabled
-        property bool checkable: true
-        property bool checked: root.selectionMode
-        function trigger() {
-            if (!root.sessionObject)
-                return
-            root.selectionMode = !root.selectionMode
-            if (!root.selectionMode)
-                root.sessionObject.clearSelection()
-        }
-    }
     QtObject {
         id: copyAction
         property string text: "复制"
@@ -117,7 +101,7 @@ Rectangle {
         property bool checked: false
         function trigger() { if (root.sessionObject) root.findRequested() }
     }
-    property var editActions: [selectAction, copyAction, cutAction, pasteAction, deleteAction, undoAction, redoAction, findAction]
+    property var editActions: [copyAction, cutAction, pasteAction, deleteAction, undoAction, redoAction, findAction]
 
     ColumnLayout {
         anchors.fill: parent
@@ -144,7 +128,6 @@ Rectangle {
             Layout.fillHeight: true
             session: root.sessionObject
             editorActive: root.active
-            selectionMode: root.selectionMode
             editorFontPixelSize: root.editorFontPixelSize
             minimumEditorFontPixelSize:
                 root.minimumEditorFontPixelSize
@@ -231,7 +214,6 @@ Rectangle {
 
     onActiveChanged: {
         if (!active) {
-            root.selectionMode = false
             if (root.sessionObject)
                 root.sessionObject.clearSelection()
             recentFileSelector.closePopup()
@@ -239,7 +221,6 @@ Rectangle {
     }
 
     onSessionObjectChanged: {
-        selectionMode = false
         if (sessionObject)
             sessionObject.clearSelection()
     }

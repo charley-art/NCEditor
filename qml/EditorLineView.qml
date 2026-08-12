@@ -6,7 +6,6 @@ FocusScope {
 
     property var session
     property bool editorActive: false
-    property bool selectionMode: false
     property bool dragSelecting: false
     property real lastPointerX: 0
     property real lastPointerY: 0
@@ -476,10 +475,7 @@ FocusScope {
         height: root.editorLineHeight
         textFormat: TextEdit.PlainText
         color: "#FFFFFF"
-        selectionColor: root.session
-                        && root.selectionMode
-                        ? "#00472E"
-                        : "#457ECE"
+        selectionColor: "#00472E"
         selectedTextColor: "#FFFFFF"
         font.family: "Open Sans"
         font.pixelSize: root.editorFontPixelSize
@@ -669,7 +665,7 @@ FocusScope {
                 root.lastPointerY = mouse.y
                 root.dragSelecting =
                         root.session
-                        && root.selectionMode
+                        && root.session.enabled
                 root.setCursorAtPoint(mouse.x, mouse.y, false)
                 Qt.callLater(root.syncActiveEditor)
                 root.requestEditorFocus()

@@ -2,7 +2,7 @@
 
 V22 是当前实现的架构基准。V21 及更早版本保留为历史记录。
 
-本版本重新收敛编辑器交互链，重点解决选择模式、输入组件、焦点和任务门禁相互耦合的问题。文档存储、撤销恢复、搜索和文件任务的主体关系保持不变。
+本版本重新收敛编辑器交互链，重点解决选择手势、输入组件、焦点和任务门禁相互耦合的问题。文档存储、撤销恢复、搜索和文件任务的主体关系保持不变。
 
 ## 1. 顶层结构
 
@@ -52,7 +52,6 @@ EditorSession
   `- SessionFindTarget
 
 EditorPane.qml
-  |- selectionMode
   |- editorFontPixelSize
   |- FloatingActionMenu
   `- EditorLineView.qml
@@ -61,9 +60,9 @@ EditorPane.qml
       `- 唯一常驻 activeEditor TextEdit
 ```
 
-每个 `EditorPane` 与一个 `EditorSession` 一一对应。字体大小和选择手势模式属于 Pane，不属于文档或 Session。
+每个 `EditorPane` 与一个 `EditorSession` 一一对应。字体大小属于 Pane；直接拖动选择是 `EditorLineView` 的固定手势规则，不需要额外状态。
 
-## 3. 四类交互状态
+## 3. 交互状态与规则
 
 ### 3.1 命令可用性
 
@@ -74,14 +73,15 @@ EditorPane.qml
 - disabled 不控制 QML 输入组件的创建、销毁、可见性或焦点。
 - `activeEditor` 在 disabled 时保持可见，仅切换为 `readOnly`。
 
-### 3.2 选择手势模式
+### 3.2 指针选择手势
 
-`EditorPane::selectionMode` 是纯视图交互状态：
+选择是 `EditorLineView` 的固定交互规则，不再存在模式开关：
 
-- 开启后，鼠标拖动被解释为扩展选区。
-- 关闭后清除已有选区，鼠标点击只移动 Cursor。
-- 它不禁止键盘输入，不决定 TextEdit 是否存在，也不进入 DocumentModel。
-- Pane 失活或绑定新 Session 时退出选择模式，并清除对应 Cursor 选区。
+- 鼠标或单指按下时设置 Cursor 锚点。
+- 保持按下并移动时扩展选区，未移动的普通点击只移动 Cursor。
+- 松开后选区由 Cursor 保留；下一次普通点击自然清除旧选区。
+- Pane 失活或绑定新 Session 时清除对应 Cursor 选区。
+- 手势规则不禁止键盘输入，不决定 TextEdit 是否存在，也不进入 DocumentModel。
 
 ### 3.3 Cursor 状态
 
@@ -98,7 +98,7 @@ EditorPane.qml
 
 - Pane 激活、点击编辑区或选择拖动结束时，编辑区请求焦点。
 - 查找框或对话框取得焦点后，后台任务状态变化不能抢回焦点。
-- `enabled`、`selectionMode` 和 `visible` 变化不隐式决定焦点。
+- `enabled` 和 `visible` 变化不隐式决定焦点。
 
 ## 4. 编辑链路
 
@@ -131,16 +131,14 @@ QML 键盘事件或 TextEdit 原生编辑
   -> 同一 EditCommand / DocumentModel / UndoManager 链路
 ```
 
-所有编辑入口遵循同一规则：编辑对象由 Cursor 当前选区决定，选择模式本身不参与编辑判定。
+所有编辑入口遵循同一规则：编辑对象由 Cursor 当前选区决定，指针是否正在拖动不参与编辑判定。
 
 ## 5. 鼠标选择链路
 
 ```text
-固定菜单“选择”按钮
-  -> EditorPane.selectionMode = true
-
 MouseArea pressed / moved
-  -> QML 将像素坐标映射为行和列
+  -> pressed 将像素坐标映射为行列并设置 Cursor 锚点
+  -> 按住移动时再次映射行列并请求 Extend
   -> EditorSession::setCursorAtLineColumn(line, column, extend)
   -> EditorCursor::setPosition(Move / Extend)
   -> EditorLineWindowModel 投影视口附近选区
@@ -207,7 +205,7 @@ QML 文件动作
 ## 10. 维护规则
 
 - 不允许用 `session.enabled` 控制 `activeEditor` 的创建、销毁或可见性。
-- 不允许用选择模式拒绝普通输入或输入法提交。
+- 不允许重新增加控制用户能否拖动选择的模式开关。
 - 不允许任务完成信号无条件调用 `forceActiveFocus()`。
 - 不允许 QML 在 Cursor 仍有全局选区时用 TextEdit 临时光标覆盖 Cursor。
 - 不允许普通字符、输入法、回车和删除定义互相冲突的选区替换规则。
