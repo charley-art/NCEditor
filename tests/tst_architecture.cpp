@@ -51,6 +51,7 @@ private slots:
     void failedRedoStaysAvailable();
     void lineWindowModelHasBoundedPresentationResponsibility();
     void qmlViewUsesNativeWindowedComponents();
+    void qmlEditMenuIsFixedAndAlwaysAvailable();
     void qmlFontScalingStateIsPaneLocal();
     void sessionHasNoCustomRenderPipeline();
     void runtimeBuildExcludesLegacyViewLayout();
@@ -330,8 +331,42 @@ void ArchitectureTests::qmlViewUsesNativeWindowedComponents()
     QVERIFY(!contents.contains("EditorViewItem"));
     QVERIFY(!contents.contains("Canvas"));
     QVERIFY(!contents.contains("TextEdit.RichText"));
-    QVERIFY(!contents.contains("selectionIncludesNewline"));
+    QVERIFY(contents.contains("selectionIncludesNewline"));
 }
+
+void ArchitectureTests::qmlEditMenuIsFixedAndAlwaysAvailable()
+{
+    const QString panePath =
+        QFINDTESTDATA("../qml/EditorPane.qml");
+    const QString lineViewPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    const QString menuPath =
+        QFINDTESTDATA("../qml/FloatingActionMenu.qml");
+    QVERIFY(!panePath.isEmpty());
+    QVERIFY(!lineViewPath.isEmpty());
+    QVERIFY(!menuPath.isEmpty());
+
+    QFile paneFile(panePath);
+    QFile lineViewFile(lineViewPath);
+    QFile menuFile(menuPath);
+    QVERIFY(paneFile.open(QIODevice::ReadOnly));
+    QVERIFY(lineViewFile.open(QIODevice::ReadOnly));
+    QVERIFY(menuFile.open(QIODevice::ReadOnly));
+    const QByteArray paneContents = paneFile.readAll();
+    const QByteArray lineViewContents = lineViewFile.readAll();
+    const QByteArray menuContents = menuFile.readAll();
+
+    QVERIFY(paneContents.contains(
+        "visible: !!root.sessionObject"));
+    QVERIFY(!paneContents.contains("onLongPressed"));
+    QVERIFY(!paneContents.contains("closeMenuAction"));
+    QVERIFY(!paneContents.contains("handleAction"));
+    QVERIFY(!lineViewContents.contains("onPressAndHold"));
+    QVERIFY(!lineViewContents.contains("signal longPressed"));
+    QVERIFY(!menuContents.contains("onDragged"));
+    QVERIFY(!menuContents.contains("handle:"));
+}
+
 
 void ArchitectureTests::qmlFontScalingStateIsPaneLocal()
 {

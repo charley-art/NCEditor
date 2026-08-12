@@ -36,7 +36,8 @@ public:
         CurrentLineRole,
         CursorColumnRole,
         SelectionStartRole,
-        SelectionEndRole
+        SelectionEndRole,
+        SelectionIncludesNewlineRole
     };
 
     EditorLineWindowModel(
@@ -103,6 +104,7 @@ private:
         int cursorColumn = -1;
         int selectionStart = 0;
         int selectionEnd = 0;
+        bool selectionIncludesNewline = false;
         bool currentLine = false;
     };
 

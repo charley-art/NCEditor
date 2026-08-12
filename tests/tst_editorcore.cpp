@@ -388,7 +388,7 @@ private slots:
     void largeChunkedRopeFitsDeterministicLimits();
     void editorCursorOwnsMovementSelectionAndPreferredColumn();
     void editorCursorClampsExternalPositionsToDocument();
-    void floatingActionMenuStaysInsideShrinkingPane();
+    void floatingActionMenuFitsShrinkingPane();
     void recentFileComboBoxModelsAndBounds();
     void qmlLineViewUsesBoundedModelAndPersistentEditor();
     void qmlLineViewSupportsBoundedFontScaling();
@@ -715,7 +715,7 @@ void EditorCoreTests::editorCursorClampsExternalPositionsToDocument()
     QCOMPARE(cursor.selection().head, document.length());
 }
 
-void EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane()
+void EditorCoreTests::floatingActionMenuFitsShrinkingPane()
 {
     const QString qmlPath =
         QFINDTESTDATA("../qml/FloatingActionMenu.qml");
@@ -748,15 +748,10 @@ void EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane()
     QVERIFY(menu->setProperty("actions", actions));
     QCoreApplication::processEvents();
 
-    menu->setX(500.0);
-    menu->setY(500.0);
-    QVERIFY(QMetaObject::invokeMethod(menu, "clampPosition"));
     QVERIFY(menu->clip());
     QVERIFY(menu->width() <= boundary.width());
     QVERIFY(menu->height() <= boundary.height());
     QVERIFY(menu->property("contentWidth").toReal() <= menu->width());
-    QVERIFY(menu->x() >= 0.0 && menu->x() + menu->width() <= boundary.width());
-    QVERIFY(menu->y() >= 0.0 && menu->y() + menu->height() <= boundary.height());
 
     boundary.setWidth(70.0);
     boundary.setHeight(36.0);
@@ -765,8 +760,6 @@ void EditorCoreTests::floatingActionMenuStaysInsideShrinkingPane()
     QVERIFY(menu->width() <= boundary.width());
     QVERIFY(menu->height() <= boundary.height());
     QVERIFY(menu->property("contentWidth").toReal() <= menu->width());
-    QVERIFY(menu->x() >= 0.0 && menu->x() + menu->width() <= boundary.width());
-    QVERIFY(menu->y() >= 0.0 && menu->y() + menu->height() <= boundary.height());
 }
 
 void EditorCoreTests::recentFileComboBoxModelsAndBounds()
@@ -1578,7 +1571,7 @@ void EditorCoreTests::lineWindowModelProjectsSelectionAndSearchDecoration()
         QByteArrayLiteral("displayText")));
     QVERIFY(!model->roleNames().values().contains(
         QByteArrayLiteral("richTextEnabled")));
-    QVERIFY(!model->roleNames().values().contains(
+    QVERIFY(model->roleNames().values().contains(
         QByteArrayLiteral("selectionIncludesNewline")));
 
     const QModelIndex second = model->index(1);
@@ -1598,6 +1591,21 @@ void EditorCoreTests::lineWindowModelProjectsSelectionAndSearchDecoration()
     QCOMPARE(model->data(
         empty,
         EditorLineWindowModel::SelectionEndRole).toInt(), 0);
+    QVERIFY(model->data(
+        empty,
+        EditorLineWindowModel::SelectionIncludesNewlineRole)
+        .toBool());
+
+    const QModelIndex secondLine = model->index(1);
+    QVERIFY(model->data(
+        secondLine,
+        EditorLineWindowModel::SelectionIncludesNewlineRole)
+        .toBool());
+    const QModelIndex lastLine = model->index(3);
+    QVERIFY(!model->data(
+        lastLine,
+        EditorLineWindowModel::SelectionIncludesNewlineRole)
+        .toBool());
 }
 
 void EditorCoreTests::lineWindowModelPreservesNonAsciiText()
@@ -3146,16 +3154,18 @@ void EditorCoreTests::nativeTextEditOwnsSearchGeometry()
     QVERIFY(qmlContents.contains(
         "textFormat: TextEdit.PlainText"));
     QVERIFY(!qmlContents.contains("TextEdit.RichText"));
-    QVERIFY(!qmlContents.contains("selectionIncludesNewline"));
+    QVERIFY(qmlContents.contains("selectionIncludesNewline"));
+    QVERIFY(qmlContents.contains(
+        "objectName: \"newlineSelectionHighlight\""));
 }
 
 void EditorCoreTests::qmlSemanticHighlightsUseFullLineGeometry()
 {
     EditorSession session;
     QVERIFY(session.initialize(makeDocument(
-        QStringLiteral("safasfasaf\nasf"))));
+        QStringLiteral("safasfasaf\n\nasf"))));
     session.setMultiSelectMode(true);
-    session.cursor()->selectRange(0, 11);
+    session.cursor()->selectRange(0, 12);
 
     const QString qmlPath =
         QFINDTESTDATA("../qml/EditorLineView.qml");
@@ -3201,6 +3211,7 @@ void EditorCoreTests::qmlSemanticHighlightsUseFullLineGeometry()
     }
 
     QQuickItem* selection = nullptr;
+    QQuickItem* emptyLineNewlineSelection = nullptr;
     QQuickItem* search = nullptr;
     QQuickItem* textItem = nullptr;
     QStringList selectionDetails;
@@ -3216,6 +3227,16 @@ void EditorCoreTests::qmlSemanticHighlightsUseFullLineGeometry()
                 selection = item;
             }
         } else if (item->objectName()
+                       == QStringLiteral(
+                           "newlineSelectionHighlight")
+                   && item->isVisible()
+                   && item->parentItem()
+                   && item->parentItem()->parentItem()
+                   && item->parentItem()->parentItem()
+                          ->property("plainText").toString()
+                          .isEmpty()) {
+            emptyLineNewlineSelection = item;
+        } else if (item->objectName()
                        == QStringLiteral("searchHighlight")) {
             search = item;
         } else if (item->objectName()
@@ -3227,6 +3248,7 @@ void EditorCoreTests::qmlSemanticHighlightsUseFullLineGeometry()
     }
     QVERIFY2(selection, qPrintable(selectionDetails.join(
         QStringLiteral("; "))));
+    QVERIFY(emptyLineNewlineSelection);
     QVERIFY(search);
     QVERIFY(textItem);
     QTRY_VERIFY_WITH_TIMEOUT(selection->isVisible(), 1000);
@@ -3236,9 +3258,13 @@ void EditorCoreTests::qmlSemanticHighlightsUseFullLineGeometry()
         selection->height(),
         session.lineWindowModelForTests()->lineHeight());
     QCOMPARE(
+        emptyLineNewlineSelection->height(),
+        session.lineWindowModelForTests()->lineHeight());
+    QCOMPARE(
         search->height(),
         session.lineWindowModelForTests()->lineHeight());
     QVERIFY(selection->width() > 0.0);
+    QVERIFY(emptyLineNewlineSelection->width() > 0.0);
     QVERIFY(search->width() > 0.0);
     QVERIFY(search->width() < selection->width());
     const qreal textContentWidth =

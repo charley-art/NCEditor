@@ -6,9 +6,6 @@ Item {
     property var action
     property bool compact: false
     property bool vertical: true
-    property bool handle: false
-    signal pressed(var mouse)
-    signal dragged(var mouse)
 
     implicitWidth: compact ? 46 : 64
     implicitHeight: vertical ? 58 : 46
@@ -67,12 +64,10 @@ Item {
     MouseArea {
         id: mouseArea
         anchors.fill: parent
-        enabled: !!root.action && (root.action.enabled !== false || root.handle)
-        drag.target: null
-        onPressed: root.pressed(mouse)
-        onPositionChanged: root.dragged(mouse)
+        enabled: !!root.action
+                 && root.action.enabled !== false
         onClicked: {
-            if (!root.handle && root.action && root.action.enabled !== false) {
+            if (root.action) {
                 root.action.trigger()
             }
         }
@@ -97,7 +92,6 @@ Item {
         if (key === "undo") return "↶"
         if (key === "redo") return "↷"
         if (key === "find") return "⌕"
-        if (key === "handle") return "☰"
         return "·"
     }
 }

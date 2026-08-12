@@ -68,6 +68,8 @@ QVariant EditorLineWindowModel::data(
         return line.selectionStart;
     case SelectionEndRole:
         return line.selectionEnd;
+    case SelectionIncludesNewlineRole:
+        return line.selectionIncludesNewline;
     default:
         return QVariant();
     }
@@ -85,6 +87,9 @@ QHash<int, QByteArray> EditorLineWindowModel::roleNames() const
     roles.insert(CursorColumnRole, "cursorColumn");
     roles.insert(SelectionStartRole, "selectionStart");
     roles.insert(SelectionEndRole, "selectionEnd");
+    roles.insert(
+        SelectionIncludesNewlineRole,
+        "selectionIncludesNewline");
     return roles;
 }
 
@@ -453,6 +458,12 @@ EditorLineWindowModel::buildLine(
         line.selectionEnd =
             localEnd - line.lineStartOffset;
     }
+    const bool hasLineBreak =
+        lineEnd < m_document.length();
+    line.selectionIncludesNewline =
+        hasLineBreak
+        && selectionStart <= lineEnd
+        && selectionEnd > lineEnd;
     return line;
 }
 

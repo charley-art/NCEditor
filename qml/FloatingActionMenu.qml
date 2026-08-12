@@ -31,15 +31,6 @@ Rectangle {
     z: 20
     clip: true
 
-    Component.onCompleted: clampPosition()
-    onWidthChanged: clampPosition()
-    onHeightChanged: clampPosition()
-    Connections {
-        target: root.boundaryItem
-        function onWidthChanged() { root.clampPosition() }
-        function onHeightChanged() { root.clampPosition() }
-    }
-
     Row {
         id: row
         anchors.centerIn: parent
@@ -53,32 +44,8 @@ Rectangle {
                 compact: true
                 vertical: true
                 action: modelData
-                handle: index === root.actions.length - 1
-                onPressed: {
-                    if (handle) {
-                        root._dragStartX = mouse.x
-                        root._dragStartY = mouse.y
-                    }
-                }
-                onDragged: {
-                    if (handle && mouse.buttons & Qt.LeftButton) {
-                        root.x += mouse.x - root._dragStartX
-                        root.y += mouse.y - root._dragStartY
-                        root.clampPosition()
-                    }
-                }
             }
         }
     }
 
-    property real _dragStartX: 0
-    property real _dragStartY: 0
-
-    function clampPosition() {
-        if (!boundaryItem) return
-        var maxX = Math.max(0, boundaryItem.width - width)
-        var maxY = Math.max(0, boundaryItem.height - height)
-        x = Math.max(0, Math.min(x, maxX))
-        y = Math.max(0, Math.min(y, maxY))
-    }
 }

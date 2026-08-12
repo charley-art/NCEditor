@@ -110,26 +110,7 @@ Rectangle {
         property bool checked: false
         function trigger() { if (root.sessionObject) root.findRequested() }
     }
-    QtObject {
-        id: closeMenuAction
-        property string text: "关闭"
-        property string iconKey: "close"
-        property bool enabled: true
-        property bool checkable: false
-        property bool checked: false
-        function trigger() { root.closeFloatingMenu() }
-    }
-    QtObject {
-        id: handleAction
-        property string text: ""
-        property string iconKey: "handle"
-        property bool enabled: true
-        property bool checkable: false
-        property bool checked: false
-        function trigger() {}
-    }
-
-    property var editActions: [selectAction, copyAction, cutAction, pasteAction, deleteAction, undoAction, redoAction, findAction, closeMenuAction, handleAction]
+    property var editActions: [selectAction, copyAction, cutAction, pasteAction, deleteAction, undoAction, redoAction, findAction]
 
     ColumnLayout {
         anchors.fill: parent
@@ -146,7 +127,6 @@ Rectangle {
             boundaryItem: root
             onPaneActivated: root.activated()
             onFileSelected: {
-                root.closeFloatingMenu()
                 root.fileSwitchRequested(filePath)
             }
         }
@@ -165,9 +145,6 @@ Rectangle {
             onActivated: {
                 root.activated()
             }
-            onLongPressed: root.openFloatingMenuAt(
-                               x,
-                               y + root.headerHeight)
             onFontSizeRequested:
                 root.setEditorFontPixelSize(pixelSize)
         }
@@ -233,47 +210,22 @@ Rectangle {
         id: floatingMenu
         actions: root.editActions
         boundaryItem: root
-        visible: false
+        visible: !!root.sessionObject
+                 && root.height > root.headerHeight
         x: Math.max(0, (root.width - width) / 2)
         y: Math.max(
-               root.headerHeight,
-               root.height - height - root.headerHeight)
+               0,
+               Math.min(
+                   root.height - height,
+                   Math.max(root.headerHeight,
+                            root.height - height - 18)))
     }
 
     onActiveChanged: {
         if (!active) {
-            closeFloatingMenu()
+            if (root.sessionObject)
+                root.sessionObject.multiSelectMode = false
             recentFileSelector.closePopup()
         }
-    }
-
-    Connections {
-        target: root.sessionObject
-        function onInteractionEnabledChanged() {
-            if (!root.sessionObject || !root.sessionObject.enabled)
-                root.closeFloatingMenu()
-        }
-    }
-
-    function openFloatingMenuAt(requestedX, requestedY) {
-        var candidateX = requestedX - floatingMenu.width / 2
-        var candidateY = requestedY + 8
-        if (candidateY + floatingMenu.height > root.height) {
-            candidateY = requestedY - floatingMenu.height - 8
-        }
-
-        var maxY = Math.max(0, root.height - floatingMenu.height)
-        var minY = maxY >= root.headerHeight
-                   ? root.headerHeight
-                   : 0
-        floatingMenu.x = Math.max(0, Math.min(candidateX, root.width - floatingMenu.width))
-        floatingMenu.y = Math.max(minY, Math.min(candidateY, maxY))
-        floatingMenu.visible = true
-    }
-
-    function closeFloatingMenu() {
-        floatingMenu.visible = false
-        if (root.sessionObject)
-            root.sessionObject.multiSelectMode = false
     }
 }

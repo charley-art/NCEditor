@@ -39,7 +39,6 @@ FocusScope {
         : 1
 
     signal activated()
-    signal longPressed(real x, real y)
     signal fontSizeRequested(int pixelSize)
 
     clip: true
@@ -266,6 +265,8 @@ FocusScope {
                 model.selectionStart
             property int projectedSelectionEnd:
                 model.selectionEnd
+            property bool projectedSelectionIncludesNewline:
+                model.selectionIncludesNewline
             property var projectedSearchRanges:
                 model.searchRanges
             property real textContentWidth:
@@ -387,6 +388,23 @@ FocusScope {
                     height: textViewport.height
                     visible: lineDelegate.projectedSelectionEnd
                              > lineDelegate.projectedSelectionStart
+                    color: "#00472E"
+                    z: 2
+                }
+
+                Rectangle {
+                    objectName: "newlineSelectionHighlight"
+                    x: displayText.x
+                       + lineDelegate.textXAt(
+                           lineDelegate.plainText.length)
+                    y: 0
+                    width: lineDelegate.projectedSelectionIncludesNewline
+                           ? Math.max(
+                                 1,
+                                 displayText.font.pixelSize * 0.5)
+                           : 0
+                    height: textViewport.height
+                    visible: width > 0
                     color: "#00472E"
                     z: 2
                 }
@@ -642,11 +660,6 @@ FocusScope {
 
             onReleased: root.dragSelecting = false
             onCanceled: root.dragSelecting = false
-            onPressAndHold: {
-                if (!root.pinchActive)
-                    root.longPressed(mouse.x, mouse.y)
-            }
-
             onWheel: {
                 if (!root.session || !root.session.enabled)
                     return
