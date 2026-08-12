@@ -5,7 +5,11 @@ import QtQuick.Layouts 1.15
 Item {
     id: root
     property var editActionsFactory
+    property int editorFontPixelSize: 18
+    property int minimumEditorFontPixelSize: 12
+    property int maximumEditorFontPixelSize: 32
     signal findRequested()
+    signal editorFontSizeRequested(int pixelSize)
 
     Label {
         anchors.centerIn: parent
@@ -39,10 +43,17 @@ Item {
                 active: model.active
                 recentFilePaths: editorWorkspace.recentFilePaths
                 workspaceEnabled: editorWorkspace.enabled
+                editorFontPixelSize: root.editorFontPixelSize
+                minimumEditorFontPixelSize:
+                    root.minimumEditorFontPixelSize
+                maximumEditorFontPixelSize:
+                    root.maximumEditorFontPixelSize
 
                 onActivated: editorWorkspace.activeIndex = index
                 onCloseRequested: editorWorkspace.closeSession(index)
                 onFindRequested: root.findRequested()
+                onEditorFontSizeRequested:
+                    root.editorFontSizeRequested(pixelSize)
                 onFileSwitchRequested: {
                     editorWorkspace.switchSessionFile(
                         index, filePath)

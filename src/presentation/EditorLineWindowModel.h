@@ -75,6 +75,10 @@ public:
     Q_INVOKABLE void setViewportMetrics(
         qreal viewportHeight,
         qreal lineHeight);
+    Q_INVOKABLE void setViewportMetricsAround(
+        qreal viewportHeight,
+        qreal lineHeight,
+        qreal anchorViewportY);
     Q_INVOKABLE void scrollByPixels(qreal deltaY);
     void resetViewport();
     void notifyDocumentChanged();

@@ -12,8 +12,17 @@ FocusScope {
     property real horizontalOffset: 0
     property real horizontalContentWidth: 0
     property bool horizontalExtentPending: false
+    property int editorFontPixelSize: 18
+    property int minimumEditorFontPixelSize: 12
+    property int maximumEditorFontPixelSize: 32
+    property bool pinchActive: false
+    property int pinchStartFontPixelSize: 18
+    property real fontResizeAnchorY: height / 2
+    property bool fontResizeAnchorPending: false
+    property bool fontMetricsUpdatePending: false
     readonly property real gutterWidth: 96
-    readonly property real editorLineHeight: 30
+    readonly property real editorLineHeight:
+        editorFontPixelSize + 12
     readonly property real textViewportWidth:
         Math.max(0, width - gutterWidth)
     readonly property real maximumHorizontalOffset:
@@ -31,6 +40,7 @@ FocusScope {
 
     signal activated()
     signal longPressed(real x, real y)
+    signal fontSizeRequested(int pixelSize)
 
     clip: true
 
@@ -40,6 +50,42 @@ FocusScope {
                         height, editorLineHeight)
         }
         scheduleHorizontalExtentUpdate()
+    }
+
+    function scheduleFontMetricsUpdate() {
+        var anchorY = fontResizeAnchorPending
+                ? fontResizeAnchorY
+                : height / 2
+        fontResizeAnchorPending = false
+        fontResizeAnchorY = Math.max(
+                    0, Math.min(height, anchorY))
+        if (fontMetricsUpdatePending)
+            return
+        fontMetricsUpdatePending = true
+        Qt.callLater(function() {
+            fontMetricsUpdatePending = false
+            if (session && session.lineModel) {
+                session.lineModel.setViewportMetricsAround(
+                            height,
+                            editorLineHeight,
+                            fontResizeAnchorY)
+            }
+            scheduleHorizontalExtentUpdate()
+            Qt.callLater(ensureActiveCursorVisible)
+        })
+    }
+
+    function requestEditorFontSize(pixelSize, anchorY) {
+        var boundedSize = Math.max(
+                    minimumEditorFontPixelSize,
+                    Math.min(maximumEditorFontPixelSize,
+                             Math.round(pixelSize)))
+        if (boundedSize === editorFontPixelSize)
+            return
+        fontResizeAnchorY = Math.max(
+                    0, Math.min(height, anchorY))
+        fontResizeAnchorPending = true
+        fontSizeRequested(boundedSize)
     }
 
     function setHorizontalScrollPosition(position) {
@@ -184,6 +230,7 @@ FocusScope {
         scheduleHorizontalExtentUpdate()
     }
     onHeightChanged: updateViewport()
+    onEditorLineHeightChanged: scheduleFontMetricsUpdate()
     onSessionChanged: {
         horizontalOffset = 0
         horizontalContentWidth = textViewportWidth
@@ -235,6 +282,7 @@ FocusScope {
                 root.scheduleHorizontalExtentUpdate()
 
             function textXAt(column) {
+                var fontSizeDependency = root.editorFontPixelSize
                 var boundedColumn = Math.max(
                             0,
                             Math.min(displayText.length, column))
@@ -357,7 +405,7 @@ FocusScope {
                     textFormat: TextEdit.PlainText
                     color: "#FFFFFF"
                     font.family: "Open Sans"
-                    font.pixelSize: 18
+                    font.pixelSize: root.editorFontPixelSize
                     wrapMode: TextEdit.NoWrap
                     readOnly: true
                     selectByMouse: false
@@ -408,7 +456,7 @@ FocusScope {
                         : "#457ECE"
         selectedTextColor: "#FFFFFF"
         font.family: "Open Sans"
-        font.pixelSize: 18
+        font.pixelSize: root.editorFontPixelSize
         wrapMode: TextEdit.NoWrap
         selectByMouse: false
         persistentSelection: true
@@ -524,47 +572,86 @@ FocusScope {
         }
     }
 
-    MouseArea {
+    PinchArea {
+        id: pinchArea
         anchors.fill: parent
         z: 3
-        acceptedButtons: Qt.LeftButton
-        preventStealing: true
 
-        onPressed: {
-            root.activated()
-            root.forceActiveFocus()
-            root.lastPointerX = mouse.x
-            root.lastPointerY = mouse.y
-            root.dragSelecting =
-                    root.session
-                    && root.session.multiSelectMode
-            root.setCursorAtPoint(mouse.x, mouse.y, false)
-            Qt.callLater(root.syncActiveEditor)
+        pinch.minimumScale: 0.25
+        pinch.maximumScale: 4.0
+
+        onPinchStarted: {
+            root.pinchActive = true
+            root.dragSelecting = false
+            root.pinchStartFontPixelSize =
+                    root.editorFontPixelSize
+            root.fontResizeAnchorY = pinch.center.y
         }
 
-        onPositionChanged: {
-            root.lastPointerX = mouse.x
-            root.lastPointerY = mouse.y
-            if (root.dragSelecting
-                    && (mouse.buttons & Qt.LeftButton)) {
-                root.setCursorAtPoint(mouse.x, mouse.y, true)
+        onPinchUpdated: {
+            root.requestEditorFontSize(
+                        root.pinchStartFontPixelSize
+                        * pinch.scale,
+                        pinch.center.y)
+        }
+
+        onPinchFinished: {
+            root.pinchActive = false
+            root.dragSelecting = false
+            if (root.editorActive
+                    && activeEditor.visible) {
+                Qt.callLater(activeEditor.forceActiveFocus)
             }
         }
 
-        onReleased: root.dragSelecting = false
-        onCanceled: root.dragSelecting = false
-        onPressAndHold: root.longPressed(mouse.x, mouse.y)
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            preventStealing: false
 
-        onWheel: {
-            if (!root.session || !root.session.enabled)
-                return
-            root.scrollHorizontally(
-                        -wheel.angleDelta.x / 120
-                        * root.editorLineHeight * 3)
-            root.session.lineModel.scrollByPixels(
-                        -wheel.angleDelta.y / 120
-                        * root.editorLineHeight * 3)
-            wheel.accepted = true
+            onPressed: {
+                if (root.pinchActive)
+                    return
+                root.activated()
+                root.forceActiveFocus()
+                root.lastPointerX = mouse.x
+                root.lastPointerY = mouse.y
+                root.dragSelecting =
+                        root.session
+                        && root.session.multiSelectMode
+                root.setCursorAtPoint(mouse.x, mouse.y, false)
+                Qt.callLater(root.syncActiveEditor)
+            }
+
+            onPositionChanged: {
+                if (root.pinchActive)
+                    return
+                root.lastPointerX = mouse.x
+                root.lastPointerY = mouse.y
+                if (root.dragSelecting
+                        && (mouse.buttons & Qt.LeftButton)) {
+                    root.setCursorAtPoint(mouse.x, mouse.y, true)
+                }
+            }
+
+            onReleased: root.dragSelecting = false
+            onCanceled: root.dragSelecting = false
+            onPressAndHold: {
+                if (!root.pinchActive)
+                    root.longPressed(mouse.x, mouse.y)
+            }
+
+            onWheel: {
+                if (!root.session || !root.session.enabled)
+                    return
+                root.scrollHorizontally(
+                            -wheel.angleDelta.x / 120
+                            * root.editorLineHeight * 3)
+                root.session.lineModel.scrollByPixels(
+                            -wheel.angleDelta.y / 120
+                            * root.editorLineHeight * 3)
+                wheel.accepted = true
+            }
         }
     }
 

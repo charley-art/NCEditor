@@ -239,6 +239,38 @@ void EditorLineWindowModel::setViewportMetrics(
     refresh();
 }
 
+void EditorLineWindowModel::setViewportMetricsAround(
+    qreal viewportHeight,
+    qreal lineHeightValue,
+    qreal anchorViewportY)
+{
+    viewportHeight = std::max<qreal>(
+        0.0, viewportHeight);
+    lineHeightValue = std::max<qreal>(
+        1.0, lineHeightValue);
+    anchorViewportY = std::max<qreal>(
+        0.0,
+        std::min(viewportHeight, anchorViewportY));
+    if (qFuzzyCompare(m_viewportHeight + 1.0,
+                      viewportHeight + 1.0)
+        && qFuzzyCompare(m_lineHeight + 1.0,
+                         lineHeightValue + 1.0)) {
+        return;
+    }
+
+    const qreal oldLineHeight = std::max<qreal>(
+        1.0, m_lineHeight);
+    const qreal anchorLinePosition =
+        (m_scrollY + anchorViewportY)
+        / oldLineHeight;
+    m_viewportHeight = viewportHeight;
+    m_lineHeight = lineHeightValue;
+    setScrollY(
+        anchorLinePosition * m_lineHeight
+        - anchorViewportY);
+    refresh();
+}
+
 void EditorLineWindowModel::scrollByPixels(qreal deltaY)
 {
     if (setScrollY(m_scrollY + deltaY)) {

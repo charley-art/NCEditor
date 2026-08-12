@@ -80,6 +80,8 @@ Item {
 
     function iconText(key) {
         if (key === "new") return "+"
+        if (key === "fontDecrease") return "A-"
+        if (key === "fontIncrease") return "A+"
         if (key === "open") return "□"
         if (key === "more") return "▣"
         if (key === "save") return "▤"

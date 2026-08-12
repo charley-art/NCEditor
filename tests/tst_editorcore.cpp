@@ -390,10 +390,12 @@ private slots:
     void floatingActionMenuStaysInsideShrinkingPane();
     void recentFileComboBoxModelsAndBounds();
     void qmlLineViewUsesBoundedModelAndPersistentEditor();
+    void qmlLineViewSupportsBoundedFontScaling();
     void normalizedScrollBarMapsBottomToFullRange();
     void findDialogQueuesActionsUntilSearchCompletes();
     void editorStyleUsesConfiguredFontAndLineIndicator();
     void scrollSummaryTracksCursorLineIndependentlyOfViewport();
+    void lineWindowPreservesViewportAnchorAcrossLineHeightChange();
     void nonAsciiTextUsesNativeTextEditCoordinates();
     void lineWindowMapsAsciiChineseAndCursor();
     void lineWindowRefreshesEditedLine();
@@ -1027,6 +1029,70 @@ void EditorCoreTests::qmlLineViewUsesBoundedModelAndPersistentEditor()
         qPrintable(qmlWarnings.join(QLatin1Char('\n'))));
 }
 
+void EditorCoreTests::qmlLineViewSupportsBoundedFontScaling()
+{
+    const QString qmlPath =
+        QFINDTESTDATA("../qml/EditorLineView.qml");
+    QVERIFY2(QFile::exists(qmlPath), qPrintable(qmlPath));
+
+    EditorSession session;
+    QVERIFY(session.initialize(
+        makeDocument(QStringLiteral("G54\nM30\n"))));
+
+    QQmlEngine engine;
+    QQmlComponent component(
+        &engine, QUrl::fromLocalFile(qmlPath));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+
+    QQuickItem* view =
+        qobject_cast<QQuickItem*>(object.get());
+    QVERIFY(view);
+    QQuickWindow window;
+    window.setGeometry(0, 0, 640, 300);
+    window.setOpacity(0.01);
+    view->setParentItem(window.contentItem());
+    view->setSize(QSizeF(640.0, 300.0));
+    QVERIFY(view->setProperty(
+        "session",
+        QVariant::fromValue(
+            static_cast<QObject*>(&session))));
+    QVERIFY(view->setProperty("editorActive", true));
+
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isExposed(), 5000);
+    QCoreApplication::processEvents();
+
+    QSignalSpy fontRequestSpy(
+        object.get(), SIGNAL(fontSizeRequested(int)));
+    QVERIFY(QMetaObject::invokeMethod(
+        object.get(),
+        "requestEditorFontSize",
+        Q_ARG(QVariant, QVariant(100)),
+        Q_ARG(QVariant, QVariant(150.0))));
+    QCOMPARE(fontRequestSpy.count(), 1);
+    QCOMPARE(fontRequestSpy.takeFirst().at(0).toInt(), 32);
+
+    QVERIFY(view->setProperty("editorFontPixelSize", 32));
+    QTRY_COMPARE_WITH_TIMEOUT(
+        session.lineWindowModelForTests()->lineHeight(),
+        44.0,
+        1000);
+    QObject* editor = view->findChild<QObject*>(
+        QStringLiteral("activeEditor"));
+    QVERIFY(editor);
+    QCOMPARE(editor->property("font").value<QFont>().pixelSize(), 32);
+
+    QVERIFY(QMetaObject::invokeMethod(
+        object.get(),
+        "requestEditorFontSize",
+        Q_ARG(QVariant, QVariant(1)),
+        Q_ARG(QVariant, QVariant(150.0))));
+    QCOMPARE(fontRequestSpy.count(), 1);
+    QCOMPARE(fontRequestSpy.takeFirst().at(0).toInt(), 12);
+    window.hide();
+}
+
 void EditorCoreTests::normalizedScrollBarMapsBottomToFullRange()
 {
     const QString qmlPath =
@@ -1166,7 +1232,12 @@ void EditorCoreTests::editorStyleUsesConfiguredFontAndLineIndicator()
     QVERIFY(qml.open(QIODevice::ReadOnly));
     const QByteArray contents = qml.readAll();
     QVERIFY(contents.contains("font.family: \"Open Sans\""));
-    QVERIFY(contents.contains("font.pixelSize: 18"));
+    QVERIFY(contents.contains(
+        "property int editorFontPixelSize: 18"));
+    QVERIFY(contents.contains(
+        "font.pixelSize: root.editorFontPixelSize"));
+    QVERIFY(contents.contains(
+        "editorFontPixelSize + 12"));
     QVERIFY(contents.contains("height: 24"));
     QVERIFY(contents.contains("text: \"\\u25B6\""));
     QVERIFY(contents.contains("font.pixelSize: 14"));
@@ -1204,6 +1275,41 @@ void EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport()
     QVERIFY(model->scrollSummary().startsWith(QStringLiteral("75/100")));
     QVERIFY(summarySpy.count() > 0);
 
+    model->setVerticalScrollPosition(1.0);
+    QVERIFY(model->scrollSummary().contains(QStringLiteral("(100%)")));
+}
+
+void EditorCoreTests::lineWindowPreservesViewportAnchorAcrossLineHeightChange()
+{
+    QString text;
+    for (int line = 0; line < 1000; ++line) {
+        if (!text.isEmpty()) {
+            text.append(QLatin1Char('\n'));
+        }
+        text.append(QStringLiteral("N%1").arg(line));
+    }
+
+    EditorSession session;
+    QVERIFY(session.initialize(makeDocument(text)));
+    EditorLineWindowModel* model =
+        session.lineWindowModelForTests();
+    model->setViewportMetrics(300.0, 30.0);
+    model->setVerticalScrollPosition(0.5);
+
+    const qreal anchorY = 120.0;
+    const qreal oldDocumentLine =
+        (model->windowStartLine() * model->lineHeight()
+         + model->contentY() + anchorY)
+        / model->lineHeight();
+    model->setViewportMetricsAround(
+        300.0, 44.0, anchorY);
+    const qreal newDocumentLine =
+        (model->windowStartLine() * model->lineHeight()
+         + model->contentY() + anchorY)
+        / model->lineHeight();
+
+    QVERIFY(qAbs(oldDocumentLine - newDocumentLine) < 0.001);
+    QCOMPARE(model->lineHeight(), 44.0);
     model->setVerticalScrollPosition(1.0);
     QVERIFY(model->scrollSummary().contains(QStringLiteral("(100%)")));
 }

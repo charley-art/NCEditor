@@ -11,11 +11,15 @@ Rectangle {
     property bool active: false
     property var recentFilePaths: []
     property bool workspaceEnabled: true
+    property int editorFontPixelSize: 18
+    property int minimumEditorFontPixelSize: 12
+    property int maximumEditorFontPixelSize: 32
     readonly property real headerHeight: 40
 
     signal activated()
     signal closeRequested()
     signal findRequested()
+    signal editorFontSizeRequested(int pixelSize)
     signal fileSwitchRequested(string filePath)
 
     color: "#0f1623"
@@ -143,12 +147,19 @@ Rectangle {
             Layout.fillHeight: true
             session: root.sessionObject
             editorActive: root.active
+            editorFontPixelSize: root.editorFontPixelSize
+            minimumEditorFontPixelSize:
+                root.minimumEditorFontPixelSize
+            maximumEditorFontPixelSize:
+                root.maximumEditorFontPixelSize
             onActivated: {
                 root.activated()
             }
             onLongPressed: root.openFloatingMenuAt(
                                x,
                                y + root.headerHeight)
+            onFontSizeRequested:
+                root.editorFontSizeRequested(pixelSize)
         }
     }
 

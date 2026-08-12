@@ -317,6 +317,10 @@ void ArchitectureTests::qmlViewUsesNativeWindowedComponents()
     QVERIFY(contents.contains("positionToRectangle"));
     QVERIFY(contents.contains("cursorRectangle"));
     QVERIFY(contents.contains("contentWidth"));
+    QVERIFY(contents.contains("PinchArea {"));
+    QVERIFY(contents.contains("fontSizeRequested"));
+    QVERIFY(contents.contains(
+        "setViewportMetricsAround"));
     QVERIFY(contents.contains(
         "session.lineModel.setViewportMetrics"));
     QVERIFY(contents.contains(
