@@ -182,6 +182,34 @@ ApplicationWindow {
         function trigger() { editorWorkspace.closeSession(editorWorkspace.activeIndex) }
     }
     QtObject {
+        id: decreaseFontAction
+        property string text: "缩小"
+        property string iconKey: "fontDecrease"
+        property bool enabled: window.activeSession
+                               && window.activeSession.enabled
+                               && window.activeSession.editorFontPixelSize > 12
+        property bool checkable: false
+        property bool checked: false
+        function trigger() {
+            if (window.activeSession)
+                window.activeSession.editorFontPixelSize -= 2
+        }
+    }
+    QtObject {
+        id: increaseFontAction
+        property string text: "放大"
+        property string iconKey: "fontIncrease"
+        property bool enabled: window.activeSession
+                               && window.activeSession.enabled
+                               && window.activeSession.editorFontPixelSize < 32
+        property bool checkable: false
+        property bool checked: false
+        function trigger() {
+            if (window.activeSession)
+                window.activeSession.editorFontPixelSize += 2
+        }
+    }
+    QtObject {
         id: runAction
         property string text: "执行"
         property string iconKey: "run"
@@ -200,7 +228,7 @@ ApplicationWindow {
         function trigger() {}
     }
 
-    property var sideActions: [newAction, openAction, openMoreAction, saveAction, saveAsAction, closeAction, runAction, modelAction]
+    property var sideActions: [newAction, openAction, openMoreAction, saveAction, saveAsAction, closeAction, decreaseFontAction, increaseFontAction, runAction, modelAction]
 
     Connections {
         target: editorWorkspace

@@ -92,6 +92,7 @@ public:
         const TextLayoutOptions& options = TextLayoutOptions());
 
     QFont editorFont() const;
+    int fontPixelSize() const;
     qreal lineHeight() const;
     qreal charWidth() const;
     qreal gutterWidth() const;
@@ -102,6 +103,7 @@ public:
     int lastVisibleLine() const;
 
     bool setViewportSize(const QSizeF& size, int anchorOffset = 0);
+    bool setFontPixelSize(int pixelSize, int anchorOffset);
     void reset();
     bool scrollBy(qreal dx, qreal dy, int anchorOffset);
     bool setScroll(qreal x, qreal y, int anchorOffset);

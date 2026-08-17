@@ -35,6 +35,7 @@ class EditorSession : public QObject {
     Q_PROPERTY(QString filePath READ filePath NOTIFY filePathChanged)
     Q_PROPERTY(bool dirty READ isDirty NOTIFY dirtyChanged)
     Q_PROPERTY(bool enabled READ isEnabled NOTIFY interactionEnabledChanged)
+    Q_PROPERTY(int editorFontPixelSize READ editorFontPixelSize WRITE setEditorFontPixelSize NOTIFY editorFontPixelSizeChanged)
     Q_PROPERTY(EditorCursor* cursor READ cursor CONSTANT)
     Q_PROPERTY(bool multiSelectMode READ multiSelectMode WRITE setMultiSelectMode NOTIFY multiSelectModeChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
@@ -79,6 +80,8 @@ public:
                                  qreal devicePixelRatio);
     QRectF inputMethodCursorRect() const;
     QFont editorFont() const;
+    int editorFontPixelSize() const;
+    void setEditorFontPixelSize(int pixelSize);
     int positionAt(const QPointF& point) const;
     void setViewportSize(const QSizeF& size);
     void updateVisibleRange();
@@ -139,6 +142,7 @@ signals:
     void multiSelectModeChanged();
     void historyChanged();
     void interactionEnabledChanged();
+    void editorFontPixelSizeChanged();
     void errorOccurred(EditorErrorCode error);
 
 private:

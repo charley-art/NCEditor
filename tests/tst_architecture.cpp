@@ -54,6 +54,7 @@ private slots:
     void renderFrameComposerOwnsSemanticConversion();
     void sessionUsesSnapshotRenderPipeline();
     void editorViewPublishesFrameBeforeRenderThreadPaint();
+    void paintedFontScalingUsesExistingViewBoundary();
     void persistentRopeRemainsAQtSignalFreeStoragePrimitive();
     void persistentRopeDoesNotCacheViewGeometry();
     void parserReturnsDetachedDecorations();
@@ -379,6 +380,44 @@ void ArchitectureTests::editorViewPublishesFrameBeforeRenderThreadPaint()
 
     QVERIFY(contents.contains("QQuickPaintedItem::Image"));
     QVERIFY(contents.contains("m_session->buildRenderFrame"));
+}
+
+void ArchitectureTests::paintedFontScalingUsesExistingViewBoundary()
+{
+    const QString panePath =
+        QFINDTESTDATA("../qml/EditorPane.qml");
+    const QString mainPath =
+        QFINDTESTDATA("../qml/Main.qml");
+    const QString sessionPath =
+        QFINDTESTDATA("../src/session/EditorSession.h");
+    const QString layoutPath =
+        QFINDTESTDATA("../src/layout/EditorViewLayout.h");
+    QVERIFY(!panePath.isEmpty());
+    QVERIFY(!mainPath.isEmpty());
+    QVERIFY(!sessionPath.isEmpty());
+    QVERIFY(!layoutPath.isEmpty());
+
+    QFile paneFile(panePath);
+    QFile mainFile(mainPath);
+    QFile sessionFile(sessionPath);
+    QFile layoutFile(layoutPath);
+    QVERIFY(paneFile.open(QIODevice::ReadOnly));
+    QVERIFY(mainFile.open(QIODevice::ReadOnly));
+    QVERIFY(sessionFile.open(QIODevice::ReadOnly));
+    QVERIFY(layoutFile.open(QIODevice::ReadOnly));
+    const QByteArray pane = paneFile.readAll();
+    const QByteArray main = mainFile.readAll();
+    const QByteArray session = sessionFile.readAll();
+    const QByteArray layout = layoutFile.readAll();
+
+    QVERIFY(pane.contains("PinchArea {"));
+    QVERIFY(pane.contains("startFontPixelSize * pinch.scale"));
+    QVERIFY(main.contains("decreaseFontAction"));
+    QVERIFY(main.contains("increaseFontAction"));
+    QVERIFY(main.contains("window.activeSession.editorFontPixelSize"));
+    QVERIFY(session.contains("editorFontPixelSize"));
+    QVERIFY(layout.contains("setFontPixelSize"));
+    QVERIFY(!main.contains("editorWorkspace.editorFontPixelSize"));
 }
 
 void ArchitectureTests::persistentRopeRemainsAQtSignalFreeStoragePrimitive()

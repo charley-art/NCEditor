@@ -85,6 +85,8 @@ Item {
         if (key === "save") return "▤"
         if (key === "saveAs") return "▥"
         if (key === "close") return "×"
+        if (key === "fontDecrease") return "A-"
+        if (key === "fontIncrease") return "A+"
         if (key === "run") return "NC"
         if (key === "model") return "▧"
         if (key === "select") return "☷"

@@ -248,6 +248,7 @@ EditorViewLayout::EditorViewLayout(
 }
 
 QFont EditorViewLayout::editorFont() const { return m_font; }
+int EditorViewLayout::fontPixelSize() const { return m_font.pixelSize(); }
 qreal EditorViewLayout::lineHeight() const { return m_lineHeight; }
 qreal EditorViewLayout::charWidth() const { return m_charWidth; }
 QSizeF EditorViewLayout::viewportSize() const { return m_viewportSize; }
@@ -605,6 +606,34 @@ bool EditorViewLayout::setViewportSize(const QSizeF& size, int anchorOffset)
     m_viewportSize = size;
     setScroll(m_scrollX, m_scrollY, anchorOffset);
     updateVisibleRange();
+    return true;
+}
+
+bool EditorViewLayout::setFontPixelSize(
+    int pixelSize,
+    int anchorOffset)
+{
+    pixelSize = std::max(12, std::min(32, pixelSize));
+    if (m_font.pixelSize() == pixelSize) {
+        return false;
+    }
+
+    const qreal visibleLine = m_lineHeight > 0.0
+        ? m_scrollY / m_lineHeight
+        : 0.0;
+    m_font.setPixelSize(pixelSize);
+    m_options.font = m_font;
+    m_fixedPitch = QFontInfo(m_font).fixedPitch();
+    const QFontMetricsF metrics(m_font);
+    m_charWidth = std::max<qreal>(
+        1.0, metrics.horizontalAdvance(QLatin1Char('M')));
+    m_lineHeight = std::max<qreal>(
+        m_options.minimumLineHeight,
+        std::ceil(metrics.height()) + m_options.verticalPadding);
+
+    clearLineCache();
+    m_scrollY = visibleLine * m_lineHeight;
+    setScroll(m_scrollX, m_scrollY, anchorOffset);
     return true;
 }
 

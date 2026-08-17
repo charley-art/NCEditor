@@ -138,18 +138,45 @@ Rectangle {
             }
         }
 
-        EditorViewItem {
-            id: editorView
+        PinchArea {
+            id: editorPinchArea
             Layout.fillWidth: true
             Layout.fillHeight: true
-            session: root.sessionObject
-            focus: root.active
-            onActivated: {
+
+            property int startFontPixelSize: 18
+            pinch.target: null
+
+            onPinchStarted: {
                 root.activated()
+                if (!root.sessionObject
+                        || !root.sessionObject.enabled) {
+                    pinch.accepted = false
+                    return
+                }
+                startFontPixelSize =
+                        root.sessionObject.editorFontPixelSize
             }
-            onLongPressed: root.openFloatingMenuAt(
-                               x,
-                               y + root.headerHeight)
+            onPinchUpdated: {
+                if (!root.sessionObject
+                        || !root.sessionObject.enabled)
+                    return
+                var pixelSize = Math.round(
+                            startFontPixelSize * pinch.scale / 2) * 2
+                root.sessionObject.editorFontPixelSize = pixelSize
+            }
+
+            EditorViewItem {
+                id: editorView
+                anchors.fill: parent
+                session: root.sessionObject
+                focus: root.active
+                onActivated: {
+                    root.activated()
+                }
+                onLongPressed: root.openFloatingMenuAt(
+                                   x,
+                                   y + root.headerHeight)
+            }
         }
     }
 

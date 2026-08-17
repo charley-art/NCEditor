@@ -457,6 +457,24 @@ QFont EditorSession::editorFont() const
     return m_viewLayout->editorFont();
 }
 
+int EditorSession::editorFontPixelSize() const
+{
+    return m_viewLayout->fontPixelSize();
+}
+
+void EditorSession::setEditorFontPixelSize(int pixelSize)
+{
+    if (!m_enabled
+        || !m_viewLayout->setFontPixelSize(
+            pixelSize, m_cursor->position())) {
+        return;
+    }
+    m_viewConfig->layout.font = m_viewLayout->editorFont();
+    m_viewLayout->ensureOffsetVisible(m_cursor->position());
+    emit editorFontPixelSizeChanged();
+    notifyViewportChanged();
+}
+
 int EditorSession::positionAt(const QPointF& point) const
 {
     return m_viewLayout->prepareLayout().offsetAtViewPoint(point);

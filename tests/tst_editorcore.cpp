@@ -372,6 +372,7 @@ private slots:
     void normalizedScrollBarMapsBottomToFullRange();
     void findDialogQueuesActionsUntilSearchCompletes();
     void editorStyleUsesConfiguredFontAndLineIndicator();
+    void paintedViewFontScalingIsBoundedAndSessionLocal();
     void scrollSummaryTracksCursorLineIndependentlyOfViewport();
     void nonAsciiTextUsesFontLayoutForGeometryAndHitTesting();
     void layoutSnapshotMapsAsciiChineseAndPreedit();
@@ -1075,6 +1076,39 @@ void EditorCoreTests::editorStyleUsesConfiguredFontAndLineIndicator()
             static_cast<int>(indicatorCenter.x() - 2.0),
             static_cast<int>(indicatorCenter.y())),
         QColor(QStringLiteral("#FFFFFF")));
+}
+
+void EditorCoreTests::paintedViewFontScalingIsBoundedAndSessionLocal()
+{
+    EditorSession first;
+    EditorSession second;
+    QVERIFY(first.initialize(makeDocument(
+        QStringLiteral("G54\nG01 X10\nM30\n"))));
+    QVERIFY(second.initialize(makeDocument(
+        QStringLiteral("G55\nM30\n"))));
+    first.setViewportSize(QSizeF(640.0, 300.0));
+    second.setViewportSize(QSizeF(640.0, 300.0));
+
+    QSignalSpy fontSpy(
+        &first,
+        &EditorSession::editorFontPixelSizeChanged);
+    QCOMPARE(first.editorFontPixelSize(), 18);
+    QCOMPARE(second.editorFontPixelSize(), 18);
+
+    first.setEditorFontPixelSize(26);
+    QCOMPARE(first.editorFontPixelSize(), 26);
+    QCOMPARE(first.editorFont().pixelSize(), 26);
+    QCOMPARE(second.editorFontPixelSize(), 18);
+    QCOMPARE(fontSpy.count(), 1);
+
+    first.setEditorFontPixelSize(100);
+    QCOMPARE(first.editorFontPixelSize(), 32);
+    first.setEditorFontPixelSize(1);
+    QCOMPARE(first.editorFontPixelSize(), 12);
+
+    first.setEnabled(false);
+    first.setEditorFontPixelSize(24);
+    QCOMPARE(first.editorFontPixelSize(), 12);
 }
 
 void EditorCoreTests::scrollSummaryTracksCursorLineIndependentlyOfViewport()
